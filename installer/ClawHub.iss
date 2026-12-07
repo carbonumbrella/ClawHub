@@ -262,9 +262,14 @@ begin
     if (UninstExe <> '') and FileExists(UninstExe) then
       Exec(UninstExe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
 
-    // 4. Clean up directories & Run keys if any remain
+    // 4. Clean up directories, shortcuts & Run keys if any remain
     if DirExists(LegacyApps[I].Path1) then DelTree(LegacyApps[I].Path1, True, True, True);
     if (LegacyApps[I].Path2 <> '') and DirExists(LegacyApps[I].Path2) then DelTree(LegacyApps[I].Path2, True, True, True);
+    if LegacyApps[I].Name = 'kbdhaptic' then
+    begin
+      DeleteFile(ExpandConstant('{userdesktop}\kbdhaptic.lnk'));
+      DeleteFile(ExpandConstant('{userprograms}\kbdhaptic.lnk'));
+    end;
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', LegacyApps[I].Name);
   end;
 end;
@@ -278,7 +283,9 @@ begin
   Summary := BuildLegacySummary;
   if Summary <> '' then
   begin
-    if SuppressibleMsgBox(FmtMessage(CustomMessage('LegacyPrompt'), [Summary]), mbConfirmation, MB_YESNO, IDNO) = IDYES then
+    if Pos('/REMOVELEGACY', UpperCase(GetCmdTail)) > 0 then
+      RemoveLegacyOnInstall := True
+    else if SuppressibleMsgBox(FmtMessage(CustomMessage('LegacyPrompt'), [Summary]), mbConfirmation, MB_YESNO, IDNO) = IDYES then
       RemoveLegacyOnInstall := True
     else
       Result := False;
