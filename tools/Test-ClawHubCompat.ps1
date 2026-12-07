@@ -651,21 +651,44 @@ foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\Prof
     }
 }
 
-Add-Sub 'Key PnP Hardware IDs (Display, HIDClass, Sensor, Xbox360Class, USB, Media)'
-$targetClasses = @('Display', 'HIDClass', 'Sensor', 'Xbox360Class', 'USB', 'Media')
+Add-Sub 'All PnP Entities (Full HardwareID, Service & Driver)'
 $entities = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
-    Where-Object { $_.PNPClass -in $targetClasses } |
     Sort-Object PNPClass, Name
 foreach ($ent in $entities) {
     $hw = if ($ent.HardwareID) { ($ent.HardwareID | Select-Object -First 3) -join '; ' } else { '' }
     Add-Line "$($ent.PNPClass) | $($ent.Status) | $($ent.Name) | Mfg=$($ent.Manufacturer) | Svc=$($ent.Service) | ID=$($ent.PNPDeviceID) | HW=[$hw]"
 }
 
-Add-Sub 'All PnP Devices (Compact Inventory)'
-$allPnp = Get-PnpDevice -ErrorAction SilentlyContinue | Sort-Object Class, FriendlyName
-foreach ($d in $allPnp) {
-    Add-Line "$($d.Status) | $($d.Class) | $($d.FriendlyName) | $($d.Manufacturer) | $($d.InstanceId)"
+Add-Sub 'Third-Party Signed Drivers (Win32_PnPSignedDriver)'
+$drivers = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue |
+    Where-Object { $_.DriverProviderName -and $_.DriverProviderName -ne 'Microsoft' } |
+    Sort-Object DeviceClass, DeviceName
+foreach ($dr in $drivers) {
+    Add-Line "$($dr.DeviceClass) | $($dr.DeviceName) | Prov=$($dr.DriverProviderName) | Ver=$($dr.DriverVersion) | Inf=$($dr.InfName) | ID=$($dr.DeviceID)"
 }
+
+Add-Sub 'Vendor / ACPI WMI Classes (root\wmi)'
+$wmiClasses = Get-CimClass -Namespace root\wmi -ErrorAction SilentlyContinue |
+    Where-Object { $_.CimClassName -notmatch '^(Win32_|CIM_|__)' } |
+    Select-Object -ExpandProperty CimClassName |
+    Sort-Object
+Add-Line ($wmiClasses -join ', ')
+
+Add-Sub 'Audio, Network & Storage'
+foreach ($sd in (Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue)) {
+    Add-Line "Audio   : $($sd.Name) | Mfg=$($sd.Manufacturer) | Status=$($sd.Status) | ID=$($sd.PNPDeviceID)"
+}
+foreach ($na in (Get-NetAdapter -ErrorAction SilentlyContinue)) {
+    Add-Line "Net     : $($na.Name) | $($na.InterfaceDescription) | Status=$($na.Status) | Link=$($na.LinkSpeed) | Drv=$($na.DriverVersion)"
+}
+foreach ($pd in (Get-PhysicalDisk -ErrorAction SilentlyContinue)) {
+    $gb = [math]::Round($pd.Size / 1GB, 1)
+    Add-Line "Disk    : $($pd.FriendlyName) | $($pd.MediaType) | Bus=$($pd.BusType) | ${gb}GB"
+}
+
+Add-Sub 'All Power Schemes & Processor Subsettings'
+Add-Line (Run-Cmd 'powercfg.exe' @('/list')).StdOut
+Add-Line (Run-Cmd 'powercfg.exe' @('/q', 'SCHEME_CURRENT', 'SUB_PROCESSOR')).StdOut
 
 Add-Sub 'Third-Party / Hardware Services'
 $svcs = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue |
