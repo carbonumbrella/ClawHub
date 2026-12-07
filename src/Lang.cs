@@ -177,8 +177,10 @@ namespace ClawHub
             ["StrMed"] = ("Средний", "Medium"),
             ["StrStrong"] = ("Сильный", "Strong"),
             ["BtnTestPulse"] = ("Тест", "Test"),
-            ["NavTitle"] = ("Навигация в Проводнике и на рабочем столе", "Explorer & Desktop gamepad navigation"),
+            ["NavTitle"] = ("Навигация в Проводнике", "Explorer gamepad navigation"),
             ["NavSub"] = ("A: открыть, B: назад, Y: вверх, X: контекстное меню", "A: open, B: back, Y: up, X: context menu"),
+            ["DesktopNavTitle"] = ("Управлять курсором на рабочем столе", "Desktop cursor navigation"),
+            ["DesktopNavSub"] = ("Крестовина (D-Pad): выбор значков, A: открыть, B/X/Y: как в Проводнике", "D-Pad: move selection, A: open, B/X/Y: same as Explorer"),
 
             ["SecOpt"] = ("ОПТИМИЗАЦИЯ WINDOWS 11", "WINDOWS 11 OPTIMIZATION"),
             ["OptSub"] = ("Скрипт optimize-handheld рекомендуется запускать после крупных обновлений Windows 11.", "Run optimize-handheld after major Windows 11 updates."),

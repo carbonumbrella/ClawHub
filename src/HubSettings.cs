@@ -31,6 +31,7 @@ namespace ClawHub
         public bool HapticsEnabled { get; set; } = false;
         public int HapticStrength { get; set; } = 1; // 0=soft, 1=medium, 2=strong
         public bool ExplorerNavEnabled { get; set; } = false;
+        public bool DesktopNavEnabled { get; set; } = false;
         public bool AutoRotateEnabled { get; set; } = false;
 
         // Ambilight

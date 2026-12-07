@@ -80,8 +80,10 @@ namespace ClawHub
         private const uint DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYORIENTATION = 0x80;
         private const uint CDS_UPDATEREGISTRY = 0x01;
         private const uint DMDO_90 = 1, DMDO_270 = 3;
+        private const ushort XINPUT_DPAD_UP = 0x0001, XINPUT_DPAD_DOWN = 0x0002, XINPUT_DPAD_LEFT = 0x0004, XINPUT_DPAD_RIGHT = 0x0008;
+        private const ushort DpadMask = XINPUT_DPAD_UP | XINPUT_DPAD_DOWN | XINPUT_DPAD_LEFT | XINPUT_DPAD_RIGHT;
         private const ushort XINPUT_A = 0x1000, XINPUT_B = 0x2000, XINPUT_X = 0x4000, XINPUT_Y = 0x8000;
-        private const byte VK_BACK = 0x08, VK_RETURN = 0x0D, VK_MENU = 0x12, VK_UP = 0x26, VK_APPS = 0x5D;
+        private const byte VK_BACK = 0x08, VK_RETURN = 0x0D, VK_MENU = 0x12, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_APPS = 0x5D;
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const uint WM_QUIT = 0x0012;
 
@@ -95,6 +97,7 @@ namespace ClawHub
         private volatile bool _run = true;
         private volatile bool _haptics;
         private volatile bool _explorerNav;
+        private volatile bool _desktopNav;
         private volatile bool _autoRotate;
         private volatile int _strength = 1; // 0=soft(20), 1=medium(35), 2=strong(60)
         private long _motorDeadline;
@@ -133,6 +136,7 @@ namespace ClawHub
             _haptics = s.HapticsEnabled;
             _strength = Math.Clamp(s.HapticStrength, 0, 2);
             _explorerNav = s.ExplorerNavEnabled;
+            _desktopNav = s.DesktopNavEnabled;
             _autoRotate = s.AutoRotateEnabled;
         }
 
@@ -270,10 +274,16 @@ namespace ClawHub
             return _visCached;
         }
 
+        private enum NavTarget { None, Explorer, Desktop }
+
         private void PollLoop()
         {
             const long FocusGraceMs = 250;
+            const long DpadInitialDelayMs = 380;
+            const long DpadRepeatMs = 65;
             ushort prev = 0;
+            ushort dpadDir = 0;
+            long dpadNextRepeat = 0;
             IntPtr lastHwnd = IntPtr.Zero;
             long enteredAt = 0;
             var sb = new StringBuilder(64);
@@ -282,41 +292,78 @@ namespace ClawHub
                 int sleepMs = 80;
                 try
                 {
-                    IntPtr fg = _explorerNav ? GetForegroundExplorer(sb) : IntPtr.Zero;
-                    if (fg != IntPtr.Zero && XInputGetState(0, out XINPUT_STATE st) == 0)
+                    var (fg, target) = (_explorerNav || _desktopNav) ? GetForegroundNavTarget(sb) : (IntPtr.Zero, NavTarget.None);
+                    bool enabled = (target == NavTarget.Explorer && _explorerNav) || (target == NavTarget.Desktop && _desktopNav);
+                    if (enabled && fg != IntPtr.Zero && XInputGetState(0, out XINPUT_STATE st) == 0)
                     {
                         sleepMs = 20;
                         ushort now = st.Gamepad.wButtons;
                         long tick = _clock.ElapsedMilliseconds;
-                        if (fg != lastHwnd) { lastHwnd = fg; enteredAt = tick; prev = now; }
-                        else if (tick - enteredAt < FocusGraceMs) { prev = now; }
+                        if (fg != lastHwnd) { lastHwnd = fg; enteredAt = tick; prev = now; dpadDir = 0; dpadNextRepeat = 0; }
+                        else if (tick - enteredAt < FocusGraceMs) { prev = now; dpadDir = 0; dpadNextRepeat = 0; }
                         else
                         {
                             ushort pressed = (ushort)(now & ~prev);
+                            bool isDesktop = target == NavTarget.Desktop;
                             if ((pressed & XINPUT_A) != 0) { Tap(VK_RETURN); if (_haptics) Pulse(); }
-                            if ((pressed & XINPUT_Y) != 0) { TapWith(VK_MENU, VK_UP); if (_haptics) Pulse(); }
-                            if ((pressed & XINPUT_B) != 0) { Tap(VK_BACK); if (_haptics) Pulse(); }
-                            if ((pressed & XINPUT_X) != 0) { Tap(VK_APPS); if (_haptics) Pulse(); }
+                            if ((pressed & XINPUT_Y) != 0) { TapWith(VK_MENU, VK_UP); if (_haptics && !isDesktop) Pulse(); }
+                            if ((pressed & XINPUT_B) != 0) { Tap(VK_BACK); if (_haptics && !isDesktop) Pulse(); }
+                            if ((pressed & XINPUT_X) != 0) { Tap(VK_APPS); if (_haptics && !isDesktop) Pulse(); }
+                            if (isDesktop)
+                            {
+                                ushort dpadNow = (ushort)(now & DpadMask);
+                                if (dpadNow == 0)
+                                {
+                                    dpadDir = 0;
+                                    dpadNextRepeat = 0;
+                                }
+                                else if (dpadNow != dpadDir)
+                                {
+                                    TapDpad(dpadNow);
+                                    dpadDir = dpadNow;
+                                    dpadNextRepeat = tick + DpadInitialDelayMs;
+                                }
+                                else if (tick >= dpadNextRepeat)
+                                {
+                                    TapDpad(dpadNow);
+                                    dpadNextRepeat = tick + DpadRepeatMs;
+                                }
+                            }
+                            else
+                            {
+                                dpadDir = 0;
+                                dpadNextRepeat = 0;
+                            }
                             prev = now;
                         }
                     }
-                    else { lastHwnd = IntPtr.Zero; prev = 0; }
+                    else { lastHwnd = IntPtr.Zero; prev = 0; dpadDir = 0; dpadNextRepeat = 0; }
                 }
                 catch { }
                 Thread.Sleep(sleepMs);
             }
         }
 
-        private static IntPtr GetForegroundExplorer(StringBuilder sb)
+        private static void TapDpad(ushort mask)
+        {
+            if ((mask & XINPUT_DPAD_UP) != 0) Tap(VK_UP);
+            if ((mask & XINPUT_DPAD_DOWN) != 0) Tap(VK_DOWN);
+            if ((mask & XINPUT_DPAD_LEFT) != 0) Tap(VK_LEFT);
+            if ((mask & XINPUT_DPAD_RIGHT) != 0) Tap(VK_RIGHT);
+        }
+
+        private static (IntPtr hwnd, NavTarget target) GetForegroundNavTarget(StringBuilder sb)
         {
             IntPtr h = GetForegroundWindow();
-            if (h == IntPtr.Zero) return IntPtr.Zero;
+            if (h == IntPtr.Zero) return (IntPtr.Zero, NavTarget.None);
             sb.Length = 0;
             GetClassName(h, sb, sb.Capacity);
             string cls = sb.ToString();
-            if (cls == "CabinetWClass" || cls == "Progman") return h;
-            if (cls == "WorkerW" && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return h;
-            return IntPtr.Zero;
+            if (cls == "CabinetWClass") return (h, NavTarget.Explorer);
+            if (cls == "Progman") return (h, NavTarget.Desktop);
+            if (cls == "WorkerW" && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                return (h, NavTarget.Desktop);
+            return (IntPtr.Zero, NavTarget.None);
         }
 
         private void RotateLoop()

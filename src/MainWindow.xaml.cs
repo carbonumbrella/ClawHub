@@ -89,6 +89,7 @@ namespace ClawHub
                 ChkHaptics.IsChecked = c.HapticsEnabled;
                 PnlHapticStrength.IsEnabled = c.HapticsEnabled;
                 ChkExplorerNav.IsChecked = c.ExplorerNavEnabled;
+                ChkDesktopNav.IsChecked = c.DesktopNavEnabled;
                 (c.HapticStrength == 0 ? HapSoft : c.HapticStrength == 2 ? HapStrong : HapMed).IsChecked = true;
                 ChkMinToTray.IsChecked = c.MinimizeToTray;
                 ChkAutostart.IsChecked = c.Autostart || (!_renderOnly && LogonTask.Exists());
@@ -612,6 +613,7 @@ namespace ClawHub
             Cfg.HapticsEnabled = ChkHaptics.IsChecked == true;
             PnlHapticStrength.IsEnabled = Cfg.HapticsEnabled;
             Cfg.ExplorerNavEnabled = ChkExplorerNav.IsChecked == true;
+            Cfg.DesktopNavEnabled = ChkDesktopNav.IsChecked == true;
             Cfg.AutoRotateEnabled = ChkAutoRotate.IsChecked == true;
             Cfg.Save();
             AppRef.Input?.UpdateSettings(Cfg);

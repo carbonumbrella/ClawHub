@@ -444,11 +444,18 @@
                                         </Border>
                                         <Button Grid.Column="1" Content="{DynamicResource Str_BtnTestPulse}" Style="{StaticResource Flat}" Click="BtnTestPulse_Click"/>
                                     </Grid>
-                                    <DockPanel>
+                                    <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkExplorerNav" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="{DynamicResource Str_NavTitle}" FontWeight="SemiBold" FontSize="12.5"/>
                                             <TextBlock Text="{DynamicResource Str_NavSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <CheckBox x:Name="ChkDesktopNav" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_DesktopNavTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="{DynamicResource Str_DesktopNavSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
