@@ -112,31 +112,28 @@
                                 <TextBlock Text="{DynamicResource Str_SecVrr}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
                                 <local:HelpTip Text="{DynamicResource Str_TipVrr}"/>
                             </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtVrrStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="TxtVrrStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
-                                            <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Style="{StaticResource Seg}"/>
-                                            <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Style="{StaticResource Seg}"/>
-                                            <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="VrrOff60" Content="{DynamicResource Str_VrrOff60}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
                                         </UniformGrid>
                                     </Border>
                                     <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                        <StackPanel>
+                                        <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="VrrOption_Click"/>
+                                        <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="{DynamicResource Str_LfcTitle}" FontWeight="SemiBold" FontSize="12"/>
                                             <TextBlock Text="{DynamicResource Str_LfcSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,10">
+                                    <DockPanel>
                                         <CheckBox x:Name="ChkVrrCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkVrrCheckLogon_Changed" Unchecked="ChkVrrCheckLogon_Changed"/>
                                         <TextBlock Text="{DynamicResource Str_VrrCheckLogon}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </DockPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnApplyVrr}" Style="{StaticResource Flat}" Click="BtnVrrApply_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                        <Button Content="{DynamicResource Str_BtnDefaultVrr}" Style="{StaticResource Flat}" Click="BtnVrrDefault_Click" Padding="12,6"/>
-                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -144,10 +141,10 @@
                                 <TextBlock Text="{DynamicResource Str_SecRotate}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
                                 <local:HelpTip Text="{DynamicResource Str_TipRotate}"/>
                             </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <DockPanel>
                                     <CheckBox x:Name="ChkAutoRotate" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
-                                    <StackPanel Margin="0,0,10,0">
+                                    <StackPanel Margin="0,0,8,0">
                                         <TextBlock Text="{DynamicResource Str_RotateTitle}" FontWeight="SemiBold" FontSize="12.5"/>
                                         <TextBlock x:Name="TxtRotateStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                     </StackPanel>
@@ -161,24 +158,24 @@
                                 <TextBlock Text="{DynamicResource Str_SecRes}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
                                 <local:HelpTip Text="{DynamicResource Str_TipRes}"/>
                             </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtResStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="TxtResStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                        <Button Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click" Padding="12,6"/>
+                                        <Button Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0"/>
+                                        <Button Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
                             <TextBlock Text="{DynamicResource Str_SecColor}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
                                     <TextBlock Text="{DynamicResource Str_ColorTitle}" FontWeight="SemiBold" FontSize="12.5"/>
-                                    <TextBlock Text="{DynamicResource Str_ColorSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="0,0,0,8"/>
+                                    <TextBlock Text="{DynamicResource Str_ColorSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="0,2,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnColorApply}" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                        <Button Content="{DynamicResource Str_BtnColorRemove}" Style="{StaticResource Flat}" Click="BtnColorRestore_Click" Padding="12,6"/>
+                                        <Button Content="{DynamicResource Str_BtnColorApply}" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,8,0"/>
+                                        <Button Content="{DynamicResource Str_BtnColorRemove}" Style="{StaticResource Flat}" Click="BtnColorRestore_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -197,36 +194,17 @@
 
                         <!-- Left column -->
                         <StackPanel Grid.Column="0">
-                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
-                                <TextBlock Text="{DynamicResource Str_SecProfile}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
-                                <local:HelpTip Text="{DynamicResource Str_TipProfile}"/>
-                            </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                                <StackPanel>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,6">
-                                        <UniformGrid Rows="1">
-                                            <RadioButton x:Name="ProfPortable" Content="{DynamicResource Str_ProfPortable}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepPortable_Click"/>
-                                            <RadioButton x:Name="ProfHibernate" Content="{DynamicResource Str_ProfHibernate}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepHibernate_Click"/>
-                                            <RadioButton x:Name="ProfAlways" Content="{DynamicResource Str_ProfSleepAll}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepAlways_Click"/>
-                                            <RadioButton x:Name="ProfCustom" Content="{DynamicResource Str_ProfCustom}" GroupName="sleepProf" Style="{StaticResource Seg}" IsEnabled="False"/>
-                                        </UniformGrid>
-                                    </Border>
-                                    <TextBlock x:Name="TxtSleepStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
-                                    <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,6,0,0" Padding="10,4"/>
-                                </StackPanel>
-                            </Border>
-
                             <TextBlock Text="{DynamicResource Str_SecTimers}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="PwrSrcDc" Content="{DynamicResource Str_SrcDc}" GroupName="pwrSrc" Style="{StaticResource Seg}" IsChecked="True" Checked="PwrSrc_Changed"/>
                                             <RadioButton x:Name="PwrSrcAc" Content="{DynamicResource Str_SrcAc}" GroupName="pwrSrc" Style="{StaticResource Seg}" Checked="PwrSrc_Changed"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="{DynamicResource Str_SleepAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Str_SleepAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="SlpOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
                                             <RadioButton x:Name="Slp5" Content="{DynamicResource Str_M5}" Tag="300" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
@@ -234,7 +212,7 @@
                                             <RadioButton x:Name="Slp30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
+                                    <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
                                     <Border Style="{StaticResource SegBox}">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="HibOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
@@ -245,11 +223,12 @@
                                             <RadioButton x:Name="Hib3h" Content="{DynamicResource Str_H3}" Tag="10800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
+                                    <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,10,0,0"/>
                                 </StackPanel>
                             </Border>
 
                             <TextBlock Text="{DynamicResource Str_SecWakeLog}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
                                     <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
@@ -260,30 +239,30 @@
                         <!-- Right column -->
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="{DynamicResource Str_SecPowerBtn}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Text="{DynamicResource Str_PowerBtnAction}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="BtnActSleep" Content="{DynamicResource Str_BtnSleep}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
                                             <RadioButton x:Name="BtnActHib" Content="{DynamicResource Str_BtnHib}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <DockPanel Margin="0,0,0,6">
+                                    <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkStandbyNet" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_StandbyNet}" FontSize="12" VerticalAlignment="Center"/>
                                             <local:HelpTip Text="{DynamicResource Str_TipStandbyNet}"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,6">
+                                    <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkRtcWake" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_RtcWake}" FontSize="12" VerticalAlignment="Center"/>
                                             <local:HelpTip Text="{DynamicResource Str_TipRtcWake}"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,6">
+                                    <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkHybridSleep" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_HybridSleep}" FontSize="12" VerticalAlignment="Center"/>
@@ -304,17 +283,17 @@
                                 <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
                                 <local:HelpTip Text="{DynamicResource Str_TipWakeSrc}"/>
                             </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Padding="10,5" Margin="0,0,8,0"/>
-                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click" Padding="10,5"/>
+                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
-                            <Button Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Left" Padding="12,6"/>
+                            <Button Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Left"/>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>
@@ -331,7 +310,7 @@
                         <!-- Left column -->
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="{DynamicResource Str_SecAmbState}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
                                         <CheckBox x:Name="ChkAmbilightOn" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="AmbChanged" Unchecked="AmbChanged"/>
@@ -341,7 +320,7 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <TextBlock Text="{DynamicResource Str_AmbModeLabel}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="AmbAmbient" Content="{DynamicResource Str_ModeAmbient}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
                                             <RadioButton x:Name="AmbVibrant" Content="{DynamicResource Str_ModeVibrant}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
@@ -349,7 +328,7 @@
                                             <RadioButton x:Name="AmbButtons" Content="{DynamicResource Str_ModeButtons}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <StackPanel x:Name="AmbFpsBlock" Margin="0,0,0,4">
+                                    <StackPanel x:Name="AmbFpsBlock" Margin="0,0,0,8">
                                         <TextBlock Text="{DynamicResource Str_SecFps}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
                                         <Border Style="{StaticResource SegBox}">
                                             <UniformGrid Rows="1">
@@ -359,10 +338,10 @@
                                             </UniformGrid>
                                         </Border>
                                     </StackPanel>
-                                    <StackPanel x:Name="AmbColorRow" Orientation="Horizontal" Margin="0,2,0,4">
+                                    <StackPanel x:Name="AmbColorRow" Orientation="Horizontal" Margin="0,0,0,8">
                                         <local:ColorPicker x:Name="PickLeftCtrl" Margin="0,0,8,0"/>
                                         <local:ColorPicker x:Name="PickRightCtrl" Margin="0,0,8,0"/>
-                                        <Button x:Name="BtnJoyCon" Content="{DynamicResource Str_BtnJoyCon}" Style="{StaticResource Flat}" Click="BtnJoyCon_Click" Padding="10,5"/>
+                                        <Button x:Name="BtnJoyCon" Content="{DynamicResource Str_BtnJoyCon}" Style="{StaticResource Flat}" Click="BtnJoyCon_Click"/>
                                         <StackPanel x:Name="AmbSwatches" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                             <Button Tag="#FFFFFF" Background="#FFFFFF" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#FFFFFF"/>
                                             <Button Tag="#3E7BFA" Background="#3E7BFA" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#3E7BFA"/>
@@ -372,12 +351,12 @@
                                             <Button Tag="#F59E0B" Background="#F59E0B" Style="{StaticResource SwatchBtn}" Click="BtnSwatch_Click" ToolTip="#F59E0B"/>
                                         </StackPanel>
                                     </StackPanel>
-                                    <TextBlock x:Name="TxtAmbStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="TxtAmbStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
 
                             <!-- Live LED preview strip -->
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <UniformGrid x:Name="LedPreviewGrid" Rows="1" Height="22"/>
                             </Border>
                         </StackPanel>
@@ -385,24 +364,24 @@
                         <!-- Right column -->
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="{DynamicResource Str_SecAmbTune}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="AmbBrightFollow" Content="{DynamicResource Str_BrightFollow}" GroupName="ambBriSrc" Style="{StaticResource Seg}" Click="AmbChanged"/>
                                             <RadioButton x:Name="AmbBrightManual" Content="{DynamicResource Str_BrightManual}" GroupName="ambBriSrc" Style="{StaticResource Seg}" Click="AmbChanged"/>
                                         </UniformGrid>
                                     </Border>
-                                    <DockPanel Margin="0,0,0,8">
+                                    <DockPanel Margin="0,0,0,10">
                                         <TextBlock x:Name="TxtAmbBrightVal" Text="100%" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
                                         <Slider x:Name="SldAmbBright" Minimum="5" Maximum="100" Value="100" IsSnapToTickEnabled="True" TickFrequency="5" ValueChanged="SldAmbBright_ValueChanged"/>
                                     </DockPanel>
-                                    <TextBlock Text="{DynamicResource Str_SecSat}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,2"/>
-                                    <DockPanel Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Str_SecSat}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <DockPanel Margin="0,0,0,10">
                                         <TextBlock x:Name="TxtAmbSatVal" Text="1.8x" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
                                         <Slider x:Name="SldAmbSat" Minimum="0.5" Maximum="3.0" Value="1.8" IsSnapToTickEnabled="True" TickFrequency="0.1" ValueChanged="SldAmbSat_ValueChanged"/>
                                     </DockPanel>
-                                    <TextBlock Text="{DynamicResource Str_SecSmooth}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,2"/>
+                                    <TextBlock Text="{DynamicResource Str_SecSmooth}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
                                     <DockPanel Margin="0,0,0,10">
                                         <TextBlock x:Name="TxtAmbSmoothVal" Text="0.08" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
                                         <Slider x:Name="SldAmbSmooth" Minimum="0.02" Maximum="1.0" Value="0.08" IsSnapToTickEnabled="True" TickFrequency="0.02" ValueChanged="SldAmbSmooth_ValueChanged"/>
@@ -429,10 +408,10 @@
                             <ColumnDefinition/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- Left column: Input (kbdhaptic) -->
+                        <!-- Left column: Input -->
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="{DynamicResource Str_SecInput}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkHaptics" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
@@ -454,7 +433,7 @@
                                                 <RadioButton x:Name="HapStrong" Content="{DynamicResource Str_StrStrong}" GroupName="hapStr" Style="{StaticResource Seg}" Click="HapStrength_Click"/>
                                             </UniformGrid>
                                         </Border>
-                                        <Button Grid.Column="1" Content="{DynamicResource Str_BtnTestPulse}" Style="{StaticResource Flat}" Click="BtnTestPulse_Click" Padding="12,5"/>
+                                        <Button Grid.Column="1" Content="{DynamicResource Str_BtnTestPulse}" Style="{StaticResource Flat}" Click="BtnTestPulse_Click"/>
                                     </Grid>
                                     <DockPanel>
                                         <CheckBox x:Name="ChkExplorerNav" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
@@ -467,10 +446,10 @@
                             </Border>
 
                             <TextBlock Text="{DynamicResource Str_SecOpt}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
-                                    <TextBlock Text="{DynamicResource Str_OptSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <Button Content="{DynamicResource Str_BtnOptGh}" Style="{StaticResource Flat}" Click="BtnOptimizeGitHub_Click" HorizontalAlignment="Left" Padding="12,6"/>
+                                    <TextBlock Text="{DynamicResource Str_OptSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <Button Content="{DynamicResource Str_BtnOptGh}" Style="{StaticResource Flat}" Click="BtnOptimizeGitHub_Click" HorizontalAlignment="Left"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -478,20 +457,20 @@
                         <!-- Right column: App behavior & Setup wizard -->
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="{DynamicResource Str_SecHub}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkAutostart" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkAutostart_Changed" Unchecked="ChkAutostart_Changed"/>
                                         <TextBlock Text="{DynamicResource Str_AutostartTitle}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,12">
+                                    <DockPanel Margin="0,0,0,10">
                                         <CheckBox x:Name="ChkMinToTray" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkMinToTray_Changed" Unchecked="ChkMinToTray_Changed"/>
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="{DynamicResource Str_TrayCloseTitle}" FontWeight="SemiBold" FontSize="12.5"/>
                                             <TextBlock Text="{DynamicResource Str_TrayCloseSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <Button x:Name="BtnSetupWizard" Content="{DynamicResource Str_BtnSetupWizard}" Style="{StaticResource Flat}" IsEnabled="False" HorizontalAlignment="Left" Padding="14,6"/>
+                                    <Button x:Name="BtnSetupWizard" Content="{DynamicResource Str_BtnSetupWizard}" Style="{StaticResource Flat}" IsEnabled="False" HorizontalAlignment="Left"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

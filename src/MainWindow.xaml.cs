@@ -193,9 +193,11 @@ namespace ClawHub
         // ---- TAB 0: Display & VRR ----
         private void RefreshDisplayStatus()
         {
+            _loading = true;
             try
             {
                 var snap = ArcSyncEngine.Query();
+                uint hz = DisplayEngine.GetCurrentRefreshHz();
                 string lfcStr = snap.LfcEnabled ? "On" : "Off";
                 if (!snap.ControlLibOk)
                 {
@@ -209,24 +211,28 @@ namespace ClawHub
                     {
                         VrrMode.Full => Lang.S("VrrFull"),
                         VrrMode.Stock => Lang.S("VrrStock"),
-                        VrrMode.Off => Lang.S("VrrOff"),
+                        VrrMode.Off => (hz > 0 && hz <= 60) ? Lang.S("VrrOff60") : Lang.S("VrrOff"),
                         _ => "?"
                     };
                     TxtVrrStatus.Text = Lang.IsRu
                         ? $"Режим: {modeStr} | LFC: {lfcStr} | Диапазон: {snap.ActiveMinHz:F0}..{snap.ActiveMaxHz:F0} Гц"
                         : $"Mode: {modeStr} | LFC: {lfcStr} | Range: {snap.ActiveMinHz:F0}..{snap.ActiveMaxHz:F0} Hz";
                 }
-                var fallback = Cfg.VrrExpectedMode switch { "stock" => VrrMode.Stock, "off" => VrrMode.Off, _ => VrrMode.Full };
+                bool want60 = Cfg.VrrExpectedMode == "off60";
+                var fallback = Cfg.VrrExpectedMode switch { "stock" => VrrMode.Stock, "off" or "off60" => VrrMode.Off, _ => VrrMode.Full };
                 var shownMode = snap.DetectedMode ?? fallback;
+                bool is60 = shownMode == VrrMode.Off && (snap.ControlLibOk ? (hz > 0 && hz <= 60) : want60);
                 Vrr48.IsChecked = shownMode == VrrMode.Full;
                 Vrr60.IsChecked = shownMode == VrrMode.Stock;
-                VrrOff.IsChecked = shownMode == VrrMode.Off;
+                VrrOff.IsChecked = shownMode == VrrMode.Off && !is60;
+                VrrOff60.IsChecked = is60;
                 ChkLfc.IsChecked = snap.D3dOk ? snap.LfcEnabled : Cfg.VrrExpectedLfc;
             }
             catch (Exception ex)
             {
                 TxtVrrStatus.Text = ex.Message;
             }
+            finally { _loading = false; }
 
             TxtResStatus.Text = DisplayEngine.IsCustomResolutionInstalled()
                 ? (Lang.IsRu ? "1600x1000 и 1536x960 установлены" : "1600x1000 & 1536x960 installed")
@@ -245,26 +251,30 @@ namespace ClawHub
                     : (Lang.IsRu ? "Заблокировано в быстрых настройках Windows" : "Locked in Windows Quick Settings");
         }
 
-        private void BtnVrrApply_Click(object sender, RoutedEventArgs e)
+        private void VrrOption_Click(object sender, RoutedEventArgs e)
         {
-            VrrMode mode = Vrr48.IsChecked == true ? VrrMode.Full : Vrr60.IsChecked == true ? VrrMode.Stock : VrrMode.Off;
+            if (_loading || _renderOnly) return;
+            bool off60 = VrrOff60.IsChecked == true;
+            VrrMode mode = Vrr48.IsChecked == true ? VrrMode.Full
+                : Vrr60.IsChecked == true ? VrrMode.Stock
+                : VrrMode.Off;
             bool lfc = ChkLfc.IsChecked == true;
+
+            uint targetHz = off60 ? 60u : 120u;
+            uint curHz = DisplayEngine.GetCurrentRefreshHz();
+            if (curHz != 0 && curHz != targetHz) DisplayEngine.SetRefreshHz(targetHz);
+
             var (ok, msg, _) = ArcSyncEngine.Apply(mode, lfc);
-            if (ok && !_renderOnly)
+            if (ok)
             {
-                Cfg.VrrExpectedMode = mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
+                Cfg.VrrExpectedMode = off60 ? "off60" : mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
                 Cfg.VrrExpectedLfc = lfc;
                 Cfg.Save();
             }
-            ShowResult((ok, msg));
-            RefreshDisplayStatus();
-        }
-
-        private void BtnVrrDefault_Click(object sender, RoutedEventArgs e)
-        {
-            var (ok, msg, _) = ArcSyncEngine.Apply(VrrMode.Stock, true);
-            if (ok && !_renderOnly) { Cfg.VrrExpectedMode = "stock"; Cfg.VrrExpectedLfc = true; Cfg.Save(); }
-            ShowResult((ok, msg));
+            else if (!string.IsNullOrEmpty(msg))
+            {
+                ShowResult((false, msg));
+            }
             RefreshDisplayStatus();
         }
 
@@ -291,17 +301,8 @@ namespace ClawHub
                 _sleepLive = snap.Live;
                 _wakeItems = snap.WakeSources;
 
-                var detected = SleepEngine.DetectProfile(_sleepLive);
-                ProfPortable.IsChecked = detected == SleepProfile.Portable;
-                ProfHibernate.IsChecked = detected == SleepProfile.HibernateOnly;
-                ProfAlways.IsChecked = detected == SleepProfile.SleepEverywhere;
-                ProfCustom.IsChecked = detected == SleepProfile.Custom;
-
                 bool hibOn = SleepEngine.IsHibernateEnabled();
                 BtnEnableHibernate.Visibility = hibOn ? Visibility.Collapsed : Visibility.Visible;
-                TxtSleepStatus.Text = Lang.IsRu
-                    ? $"Гибернация: {(hibOn ? "вкл" : "выкл")} | АКБ: сон {_sleepLive.DcSleepSec / 60}м, гиберн. {_sleepLive.DcHibSec / 60}м | Сеть: сон {_sleepLive.AcSleepSec / 60}м"
-                    : $"Hibernate: {(hibOn ? "on" : "off")} | DC: sleep {_sleepLive.DcSleepSec / 60}m, hib {_sleepLive.DcHibSec / 60}m | AC: sleep {_sleepLive.AcSleepSec / 60}m";
 
                 SyncTimerButtons();
                 BtnActSleep.IsChecked = _sleepLive.ButtonAction == 1;
@@ -379,10 +380,6 @@ namespace ClawHub
             }
             RefreshSleepStatus();
         }
-
-        private void BtnSleepPortable_Click(object sender, RoutedEventArgs e) => ApplySleepSettings(SleepEngine.Preset(SleepProfile.Portable));
-        private void BtnSleepHibernate_Click(object sender, RoutedEventArgs e) => ApplySleepSettings(SleepEngine.Preset(SleepProfile.HibernateOnly));
-        private void BtnSleepAlways_Click(object sender, RoutedEventArgs e) => ApplySleepSettings(SleepEngine.Preset(SleepProfile.SleepEverywhere));
 
         private void SleepTimer_Click(object sender, RoutedEventArgs e)
         {

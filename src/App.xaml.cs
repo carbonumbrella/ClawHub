@@ -157,12 +157,16 @@ namespace ClawHub
                     if (Config.VrrCheckOnLogon)
                     {
                         var snap = ArcSyncEngine.Query();
+                        bool want60 = Config.VrrExpectedMode == "off60";
                         var expected = Config.VrrExpectedMode switch
                         {
                             "stock" => VrrMode.Stock,
-                            "off" => VrrMode.Off,
+                            "off" or "off60" => VrrMode.Off,
                             _ => VrrMode.Full
                         };
+                        uint curHz = DisplayEngine.GetCurrentRefreshHz();
+                        uint targetHz = want60 ? 60u : 120u;
+                        if (curHz != 0 && curHz != targetHz) DisplayEngine.SetRefreshHz(targetHz);
                         if (snap.DetectedMode != expected || snap.LfcEnabled != Config.VrrExpectedLfc)
                             ArcSyncEngine.Apply(expected, Config.VrrExpectedLfc);
                     }

@@ -78,14 +78,13 @@ namespace ClawHub
             ["TipVrr"] = (
                 "Снижает нижнюю границу адаптивной частоты экрана (48..120 Гц вместо заводских 60..120 Гц) и управляет компенсацией низкого FPS (LFC).",
                 "Lowers the adaptive refresh rate floor (48..120 Hz vs stock 60..120 Hz) and controls Low Framerate Compensation (LFC)."),
-            ["VrrFull"] = ("48..120 Гц", "48..120 Hz"),
-            ["VrrStock"] = ("60..120 Гц", "60..120 Hz"),
-            ["VrrOff"] = ("Выкл", "Off"),
+            ["VrrFull"] = ("Полный 48..120", "Full 48..120"),
+            ["VrrStock"] = ("Сток 60..120", "Stock 60..120"),
+            ["VrrOff"] = ("Выкл (120)", "Off (120)"),
+            ["VrrOff60"] = ("Выкл (60)", "Off (60)"),
             ["LfcTitle"] = ("LFC (Low Framerate Compensation)", "LFC (Low Framerate Compensation)"),
             ["LfcSub"] = ("Сглаживание при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
             ["VrrCheckLogon"] = ("Проверять и восстанавливать VRR при входе", "Verify and restore VRR at logon"),
-            ["BtnApplyVrr"] = ("Применить VRR", "Apply VRR"),
-            ["BtnDefaultVrr"] = ("Заводской", "Stock"),
 
             ["SecRes"] = ("ДОПОЛНИТЕЛЬНЫЕ РАЗРЕШЕНИЯ 16:10", "CUSTOM 16:10 RESOLUTIONS"),
             ["TipRes"] = (
@@ -107,15 +106,6 @@ namespace ClawHub
             ["RotateTitle"] = ("Автоповорот экрана", "Screen auto-rotate"),
 
             // Tab 1: Sleep & Power
-            ["SecProfile"] = ("ПРОФИЛЬ СНА", "SLEEP PROFILE"),
-            ["TipProfile"] = (
-                "Портативный: от сети автосон выкл, от батареи сон 10 мин / гибернация 3 ч, кнопка питания -> сон, сеть во сне и RTC выкл. Гибернация: уводит сразу в гибернацию. Сон везде: 10 м / 30 м в обоих режимах.",
-                "Portable: AC auto sleep off, DC sleep 10m / hibernate 3h, power button -> sleep, standby network and RTC off. Hibernate: direct hibernate. Always Sleep: 10m / 30m in both modes."),
-            ["ProfPortable"] = ("Портатив", "Portable"),
-            ["ProfHibernate"] = ("Гиберн.", "Hibernate"),
-            ["ProfSleepAll"] = ("Сон везде", "Always"),
-            ["ProfCustom"] = ("Свой", "Custom"),
-
             ["SecTimers"] = ("ТАЙМЕРЫ ПРОСТОЯ", "IDLE TIMERS"),
             ["SrcDc"] = ("От батареи", "On battery"),
             ["SrcAc"] = ("От сети", "Plugged in"),
@@ -150,7 +140,7 @@ namespace ClawHub
             ["TipWakeSrc"] = ("Показывает устройства и задачи, которым разрешено будить консоль из сна. Кнопка «Отключить» забирает это право, а «Вернуть права» восстанавливает его для отключённых ранее.", "Lists devices and tasks allowed to wake the console from sleep. Disable revokes wake permission; Restore grants it back to previously disabled items."),
             ["BtnWakeDisable"] = ("Отключить", "Disable"),
             ["BtnWakeRestore"] = ("Вернуть права", "Restore"),
-            ["BtnSleepReset"] = ("Сбросить схему питания Windows", "Reset Windows power plan"),
+            ["BtnSleepReset"] = ("Вернуть стандартную схему питания", "Restore default power plan"),
 
             // Tab 2: Ambilight
             ["SecAmbState"] = ("ПОДСВЕТКА КОНТРОЛЛЕРА", "CONTROLLER BACKLIGHT"),
