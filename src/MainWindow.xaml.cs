@@ -87,6 +87,7 @@ namespace ClawHub
                 ChkSleepCheckLogon.IsChecked = c.SleepCheckOnLogon;
                 ChkAutoRotate.IsChecked = c.AutoRotateEnabled;
                 ChkHaptics.IsChecked = c.HapticsEnabled;
+                PnlHapticStrength.IsEnabled = c.HapticsEnabled;
                 ChkExplorerNav.IsChecked = c.ExplorerNavEnabled;
                 (c.HapticStrength == 0 ? HapSoft : c.HapticStrength == 2 ? HapStrong : HapMed).IsChecked = true;
                 ChkMinToTray.IsChecked = c.MinimizeToTray;
@@ -227,6 +228,11 @@ namespace ClawHub
                 VrrOff.IsChecked = shownMode == VrrMode.Off && !is60;
                 VrrOff60.IsChecked = is60;
                 ChkLfc.IsChecked = snap.D3dOk ? snap.LfcEnabled : Cfg.VrrExpectedLfc;
+
+                Vrr48.IsEnabled = snap.ControlLibOk;
+                Vrr60.IsEnabled = snap.ControlLibOk;
+                VrrOff.IsEnabled = snap.ControlLibOk;
+                ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode != VrrMode.Off;
             }
             catch (Exception ex)
             {
@@ -234,9 +240,16 @@ namespace ClawHub
             }
             finally { _loading = false; }
 
-            TxtResStatus.Text = DisplayEngine.IsCustomResolutionInstalled()
-                ? (Lang.IsRu ? "1600x1000 и 1536x960 установлены" : "1600x1000 & 1536x960 installed")
-                : (Lang.IsRu ? "Не установлены (штатные разрешения)" : "Not installed (stock modes)");
+            bool resInst = DisplayEngine.IsCustomResolutionInstalled();
+            TxtResStatus.Text = resInst
+                ? (Lang.IsRu ? "1600x1000 и 1536x960: установлены" : "1600x1000 & 1536x960: installed")
+                : (Lang.IsRu ? "1600x1000 и 1536x960: не установлены" : "1600x1000 & 1536x960: not installed");
+            BtnResInstall.IsEnabled = !resInst;
+            BtnResRemove.IsEnabled = resInst;
+
+            bool colInst = DisplayEngine.IsColorProfileInstalled();
+            BtnColorApply.IsEnabled = !colInst;
+            BtnColorRemove.IsEnabled = colInst;
             RefreshRotateStatus();
         }
 
@@ -278,17 +291,30 @@ namespace ClawHub
             RefreshDisplayStatus();
         }
 
+        private void EnsureAutostartEnabled()
+        {
+            if (Cfg.Autostart && LogonTask.Exists()) return;
+            Cfg.Autostart = true;
+            if (Environment.ProcessPath is string exe && !string.IsNullOrEmpty(exe))
+                LogonTask.Create(exe, "--tray", "ClawHub background utilities");
+            bool prev = _loading;
+            _loading = true;
+            ChkAutostart.IsChecked = true;
+            _loading = prev;
+        }
+
         private void ChkVrrCheckLogon_Changed(object sender, RoutedEventArgs e)
         {
             if (_loading || _renderOnly) return;
             Cfg.VrrCheckOnLogon = ChkVrrCheckLogon.IsChecked == true;
+            if (Cfg.VrrCheckOnLogon) EnsureAutostartEnabled();
             Cfg.Save();
         }
 
         private void BtnResInstall_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.InstallCustomResolutions()); RefreshDisplayStatus(); }
         private void BtnResRemove_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.RemoveCustomResolutions()); RefreshDisplayStatus(); }
-        private void BtnColorApply_Click(object sender, RoutedEventArgs e) => ShowResult(DisplayEngine.ApplyColorProfile6500K());
-        private void BtnColorRestore_Click(object sender, RoutedEventArgs e) => ShowResult(DisplayEngine.RestoreColorProfile());
+        private void BtnColorApply_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.ApplyColorProfile6500K()); RefreshDisplayStatus(); }
+        private void BtnColorRestore_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.RestoreColorProfile()); RefreshDisplayStatus(); }
 
         // ---- TAB 1: Sleep & Power ----
         private void RefreshSleepStatus()
@@ -302,7 +328,10 @@ namespace ClawHub
                 _wakeItems = snap.WakeSources;
 
                 bool hibOn = SleepEngine.IsHibernateEnabled();
-                BtnEnableHibernate.Visibility = hibOn ? Visibility.Collapsed : Visibility.Visible;
+                PnlEnableHibernate.Visibility = hibOn ? Visibility.Collapsed : Visibility.Visible;
+                Hib10.IsEnabled = Hib30.IsEnabled = Hib1h.IsEnabled = Hib2h.IsEnabled = Hib3h.IsEnabled = hibOn;
+                BtnActHib.IsEnabled = hibOn;
+                ChkHybridSleep.IsEnabled = hibOn;
 
                 SyncTimerButtons();
                 BtnActSleep.IsChecked = _sleepLive.ButtonAction == 1;
@@ -415,6 +444,7 @@ namespace ClawHub
         {
             if (_loading || _renderOnly) return;
             Cfg.SleepCheckOnLogon = ChkSleepCheckLogon.IsChecked == true;
+            if (Cfg.SleepCheckOnLogon) EnsureAutostartEnabled();
             Cfg.Save();
         }
 
@@ -530,6 +560,8 @@ namespace ClawHub
             bool isStatic = a.Mode == LightMode.Static;
             bool isButtons = a.Mode == LightMode.Buttons;
             AmbFpsBlock.Visibility = (!isStatic && !isButtons) ? Visibility.Visible : Visibility.Collapsed;
+            SldAmbSat.IsEnabled = !isStatic && !isButtons;
+            SldAmbSmooth.IsEnabled = !isStatic && !isButtons;
             AmbColorRow.Visibility = (isStatic || isButtons) ? Visibility.Visible : Visibility.Collapsed;
             PickLeftCtrl.Visibility = isStatic ? Visibility.Visible : Visibility.Collapsed;
             BtnJoyCon.Visibility = isStatic ? Visibility.Visible : Visibility.Collapsed;
@@ -578,6 +610,7 @@ namespace ClawHub
             if (sender == ChkAutoRotate && ChkAutoRotate.IsChecked == true && !InputEngine.IsAutoRotateProvisioned())
                 InputEngine.ProvisionAutoRotateElevated();
             Cfg.HapticsEnabled = ChkHaptics.IsChecked == true;
+            PnlHapticStrength.IsEnabled = Cfg.HapticsEnabled;
             Cfg.ExplorerNavEnabled = ChkExplorerNav.IsChecked == true;
             Cfg.AutoRotateEnabled = ChkAutoRotate.IsChecked == true;
             Cfg.Save();

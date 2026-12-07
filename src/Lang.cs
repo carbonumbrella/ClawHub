@@ -84,7 +84,8 @@ namespace ClawHub
             ["VrrOff60"] = ("Выкл (60)", "Off (60)"),
             ["LfcTitle"] = ("LFC (Low Framerate Compensation)", "LFC (Low Framerate Compensation)"),
             ["LfcSub"] = ("Сглаживание при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
-            ["VrrCheckLogon"] = ("Проверять и восстанавливать VRR при входе", "Verify and restore VRR at logon"),
+            ["VrrCheckLogon"] = ("Восстанавливать после перезагрузки", "Restore after reboot"),
+            ["AutostartHint"] = ("Включает автозапуск ClawHub", "Enables ClawHub autostart"),
 
             ["SecRes"] = ("ДОПОЛНИТЕЛЬНЫЕ РАЗРЕШЕНИЯ 16:10", "CUSTOM 16:10 RESOLUTIONS"),
             ["TipRes"] = (
@@ -132,9 +133,10 @@ namespace ClawHub
             ["TipRtcWake"] = ("Разрешает задачам и обновлениям Windows будить консоль из сна по расписанию.", "Allows scheduled Windows tasks and updates to wake the device from sleep."),
             ["HybridSleep"] = ("Гибридный спящий режим", "Hybrid sleep"),
             ["TipHybridSleep"] = ("При переходе в сон дополнительно сохраняет состояние в файл на диске на случай разряда батареи.", "Also saves memory to disk when sleeping in case power is lost."),
-            ["SleepCheckLogon"] = ("Проверять профиль сна при входе", "Verify sleep profile at logon"),
+            ["SleepCheckLogon"] = ("Восстанавливать после перезагрузки", "Restore after reboot"),
             ["TipSleepCheckLogon"] = ("При входе в Windows проверяет настройки сна и восстанавливает их, если система их сбросила.", "Verifies sleep settings at logon and restores them if Windows resets them."),
             ["EnableHib"] = ("Включить гибернацию Windows", "Enable Windows Hibernate"),
+            ["HibDisabledHint"] = ("Гибернация отключена в Windows: включите её, чтобы задать таймер или действие кнопки питания.", "Hibernate is disabled in Windows: enable it to configure timers and power button action."),
 
             ["SecWakeSrc"] = ("ИСТОЧНИКИ ПРОБУЖДЕНИЯ", "WAKE SOURCES"),
             ["TipWakeSrc"] = ("Показывает устройства и задачи, которым разрешено будить консоль из сна. Кнопка «Отключить» забирает это право, а «Вернуть права» восстанавливает его для отключённых ранее.", "Lists devices and tasks allowed to wake the console from sleep. Disable revokes wake permission; Restore grants it back to previously disabled items."),

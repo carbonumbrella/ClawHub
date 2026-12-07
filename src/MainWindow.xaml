@@ -132,7 +132,10 @@
                                     </DockPanel>
                                     <DockPanel>
                                         <CheckBox x:Name="ChkVrrCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkVrrCheckLogon_Changed" Unchecked="ChkVrrCheckLogon_Changed"/>
-                                        <TextBlock Text="{DynamicResource Str_VrrCheckLogon}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_VrrCheckLogon}" FontSize="12" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{DynamicResource Str_AutostartHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
@@ -160,10 +163,10 @@
                             </StackPanel>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtResStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="TxtResStatus" Text="1600x1000 и 1536x960: ..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0"/>
-                                        <Button Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click"/>
+                                        <Button x:Name="BtnResInstall" Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnResRemove" Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -174,8 +177,8 @@
                                     <TextBlock Text="{DynamicResource Str_ColorTitle}" FontWeight="SemiBold" FontSize="12.5"/>
                                     <TextBlock Text="{DynamicResource Str_ColorSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="0,2,0,10"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnColorApply}" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,8,0"/>
-                                        <Button Content="{DynamicResource Str_BtnColorRemove}" Style="{StaticResource Flat}" Click="BtnColorRestore_Click"/>
+                                        <Button x:Name="BtnColorApply" Content="{DynamicResource Str_BtnColorApply}" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnColorRemove" Content="{DynamicResource Str_BtnColorRemove}" Style="{StaticResource Flat}" Click="BtnColorRestore_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -223,7 +226,10 @@
                                             <RadioButton x:Name="Hib3h" Content="{DynamicResource Str_H3}" Tag="10800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                                    <StackPanel x:Name="PnlEnableHibernate" Visibility="Collapsed" Margin="0,10,0,0">
+                                        <TextBlock Text="{DynamicResource Str_HibDisabledHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" HorizontalAlignment="Left"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -271,9 +277,12 @@
                                     </DockPanel>
                                     <DockPanel>
                                         <CheckBox x:Name="ChkSleepCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="ChkSleepCheckLogon_Click"/>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Str_SleepCheckLogon}" FontSize="12" VerticalAlignment="Center"/>
-                                            <local:HelpTip Text="{DynamicResource Str_TipSleepCheckLogon}"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{DynamicResource Str_SleepCheckLogon}" FontSize="12" VerticalAlignment="Center"/>
+                                                <local:HelpTip Text="{DynamicResource Str_TipSleepCheckLogon}"/>
+                                            </StackPanel>
+                                            <TextBlock Text="{DynamicResource Str_AutostartHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
@@ -421,7 +430,7 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <TextBlock Text="{DynamicResource Str_HapticStrength}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                    <Grid Margin="0,0,0,10">
+                                    <Grid x:Name="PnlHapticStrength" Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition/>
                                             <ColumnDefinition Width="Auto"/>

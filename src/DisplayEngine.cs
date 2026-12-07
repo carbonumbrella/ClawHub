@@ -166,6 +166,16 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
             return RunElevatedPowerShell(script, Lang.S("ResRemoveOk"));
         }
 
+        public static bool IsColorProfileInstalled()
+        {
+            try
+            {
+                var icm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"spool\drivers\color\PN8007QB1_2_cal.icm");
+                return File.Exists(icm);
+            }
+            catch { return false; }
+        }
+
         public static (bool Ok, string Message) ApplyColorProfile6500K()
         {
             var icm = ExtractResource("ClawHub.Assets.PN8007QB1_2_cal.icm", "PN8007QB1_2_cal.icm");
