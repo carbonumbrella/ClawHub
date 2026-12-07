@@ -339,7 +339,8 @@ namespace ClawHub
                 foreach (var dev in SplitLines(armed))
                 {
                     if (programmable.Count > 0 && !programmable.Contains(dev)) continue;
-                    if (dev.Equals("NONE", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (dev.Equals("NONE", StringComparison.OrdinalIgnoreCase) ||
+                        dev.Equals("НЕТ", StringComparison.OrdinalIgnoreCase)) continue;
                     string id = "device:" + dev;
                     list.Add(new WakeSourceItem
                     {
@@ -681,8 +682,16 @@ namespace ClawHub
             return (p.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
         }
 
+        static readonly bool _codePagesRegistered = RegisterCodePages();
+        static bool RegisterCodePages()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return true;
+        }
+
         static string DecodeConsoleBytes(byte[] bytes)
         {
+            _ = _codePagesRegistered;
             if (bytes.Length == 0) return "";
             try
             {
