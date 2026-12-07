@@ -1,0 +1,228 @@
+﻿using System;
+using System.Diagnostics;
+using System.Management;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace ClawHub
+{
+    public enum EngineStatus
+    {
+        None,
+        Off,
+        PausedLocked,
+        PausedScreenOff,
+        OffOnBattery,
+        EcoOnBattery,
+        CaptureUnavailable,
+        LedNotFound
+    }
+
+    /// <summary>Background loop: capture -> colors -> smoothing -> HID. Applies the battery policy,
+    /// pauses on lock / display off, follows the display backlight when asked.</summary>
+    public sealed class AmbilightEngine : IDisposable
+    {
+        public volatile AmbilightSettings Settings;
+        public readonly float[] Current = new float[27];   // smoothed LED colors (for the UI preview)
+        public volatile EngineStatus Status = EngineStatus.None;
+        public volatile bool DisplayOff;
+
+        readonly HidLeds _leds = new();
+        readonly Thread _thread;
+        readonly SessionSwitchEventHandler _sessionSwitch;
+        volatile bool _run = true, _locked;
+        int _displayBrightness = 100;
+        long _brightnessCheckedAt;
+
+        public AmbilightEngine(AmbilightSettings s, bool run = true)
+        {
+            Settings = s;
+            _thread = new Thread(Loop) { IsBackground = true, Name = "ambilight", Priority = ThreadPriority.BelowNormal };
+            _sessionSwitch = (_, e) =>
+                _locked = e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect
+                    || (_locked && e.Reason is not (SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect));
+            if (!run) { _run = false; return; }  // --render: settings holder only, no capture, no LEDs
+            SystemEvents.SessionSwitch += _sessionSwitch;
+            _thread.Start();
+        }
+
+        public static bool OnBattery => SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+
+        int DisplayBrightness()
+        {
+            long now = Environment.TickCount64;
+            if (now - _brightnessCheckedAt < 1000) return _displayBrightness;  // WMI at most once a second
+            _brightnessCheckedAt = now;
+            try
+            {
+                using var q = new ManagementObjectSearcher(@"root\wmi", "SELECT CurrentBrightness FROM WmiMonitorBrightness");
+                foreach (ManagementObject o in q.Get()) { _displayBrightness = Convert.ToInt32(o["CurrentBrightness"]); break; }
+            }
+            catch { }
+            return _displayBrightness;
+        }
+
+        void Loop()
+        {
+            using var cap = new Capture();
+            float[]? targets = null;
+            byte[]? lastSent = null; int lastBright = -1;
+            bool dark = false;
+            var sw = Stopwatch.StartNew();
+            while (_run)
+            {
+                var s = Settings;
+                bool battery = OnBattery;
+                bool active = s.Enabled && !_locked && !DisplayOff && !(battery && s.OnBattery == BatteryPolicy.Off);
+                if (!active)
+                {
+                    if (!dark) { _leds.Off(); dark = true; lastSent = null; Array.Clear(Current); }
+                    Status = !s.Enabled ? EngineStatus.Off
+                        : _locked ? EngineStatus.PausedLocked
+                        : DisplayOff ? EngineStatus.PausedScreenOff
+                        : EngineStatus.OffOnBattery;
+                    Thread.Sleep(300);
+                    continue;
+                }
+                dark = false;
+                int fps = battery && s.OnBattery == BatteryPolicy.Eco ? Math.Min(s.Fps, 10) : s.Fps;
+                long frameStart = sw.ElapsedMilliseconds;
+
+                if (s.Mode is LightMode.Static or LightMode.Buttons)
+                {
+                    targets = s.Mode == LightMode.Buttons
+                        ? ButtonsTargets(s.ButtonsColor ?? s.StaticColor)
+                        : StaticTargets(s.StaticLeft ?? s.StaticColor, s.StaticRight ?? s.StaticColor);
+                    Status = EngineStatus.None;  // header shows only pauses and problems
+                    Thread.Sleep(50);
+                }
+                else
+                {
+                    try
+                    {
+                        float[]? grid = cap.Next(Math.Max(5, 1000 / fps));
+                        if (grid != null) targets = ColorEngine.Targets(grid, cap.Width, cap.Height, s.Mode, s.Saturation, ScreenArea.Crop());
+                        Status = battery && s.OnBattery == BatteryPolicy.Eco ? EngineStatus.EcoOnBattery : EngineStatus.None;
+                    }
+                    catch (Exception e)
+                    {
+                        Status = EngineStatus.CaptureUnavailable;
+                        AmbilightLog.Write("capture: " + e.Message);
+                        Thread.Sleep(1000);
+                        continue;
+                    }
+                }
+                if (targets == null) continue;
+
+                // Smoothing with deadband (from the Python version): move toward the target only when the
+                // change is visible, snap tiny tails so values settle and USB writes stop.
+                float maxDiff = 0;
+                for (int i = 0; i < 27; i++) maxDiff = Math.Max(maxDiff, Math.Abs(targets[i] - Current[i]));
+                float k = s.Mode is LightMode.Static or LightMode.Buttons ? 0.25f : (float)s.Smoothness;
+                for (int i = 0; i < 27; i++)
+                {
+                    float d = targets[i] - Current[i];
+                    if (maxDiff >= 3f) Current[i] += d * k;
+                    else if (Math.Abs(d) < 0.5f) Current[i] = targets[i];
+                }
+
+                int bright = s.BrightnessSource == BrightnessSource.Display ? DisplayBrightness() * s.Brightness / 100 : s.Brightness;
+                var bytes = new byte[27];
+                for (int i = 0; i < 27; i++) bytes[i] = (byte)Math.Clamp((int)Current[i], 0, 255);
+                if (s.Mode is LightMode.Ambient or LightMode.Vibrant) AbxyCurve(bytes);  // the scene's light on the button color
+                bright = AbxyBrightness(bytes, bright, s.Mode == LightMode.Buttons);  // the screen's brightness, every mode
+                if (lastSent == null || bright != lastBright || !bytes.AsSpan().SequenceEqual(lastSent))
+                {
+                    if (_leds.Write(bytes, bright))
+                    {
+                        if (lastSent == null) AmbilightLog.Write($"LEDs updated (brightness {bright}%)");
+                        lastSent = bytes; lastBright = bright;
+                    }
+                    else { Status = EngineStatus.LedNotFound; AmbilightLog.Write("HID write failed"); Thread.Sleep(1000); }
+                }
+
+                // While colors are still easing toward the target keep ticking at the frame rate;
+                // the capture call itself blocks until the screen changes.
+                int spent = (int)(sw.ElapsedMilliseconds - frameStart), budget = 1000 / fps;
+                if (maxDiff >= 3f && spent < budget) Thread.Sleep(budget - spent);
+            }
+            _leds.Off();
+        }
+
+        // The ABXY LED is dimmer than the stick rings (tuned by eye on the Claw 8 AI+, 2026-11-06). Its light follows a
+        // curve, buttons = light^ABXY_GAMMA (0..1): a weak light gains most (4% -> 20%, x5), the gain fades toward the
+        // top (50% -> 71%, 100% stays 100%). In the screen modes the curve lifts the color (the hue stays; below
+        // ABXY_BLACK it stays dark, so the buttons still go out). In "Один цвет" / "Кнопки" the color is the user's own
+        // and already full, so the curve lifts the brightness instead (AbxyBrightness).
+        const double ABXY_GAMMA = 0.5;
+        const double ABXY_BLACK = 0.02;
+        // the curve on the shared brightness, every mode (a dim screen: 10% -> 35%, 30% -> 58%, 50% -> 73%): 0.5 still
+        // sank at a dim screen, 0.1 was far too bright, 0.4 lit the buttons a touch early (by eye on the Claw)
+        const double ABXY_BRIGHT_GAMMA = 0.45;
+
+        static void AbxyCurve(byte[] rgb)
+        {
+            double r = rgb[24], g = rgb[25], b = rgb[26], v = Math.Max(r, Math.Max(g, b)) / 255.0;
+            if (v < ABXY_BLACK) return;
+            double scale = Math.Pow(v, ABXY_GAMMA) / v;
+            rgb[24] = (byte)Math.Clamp((int)Math.Round(r * scale), 0, 255);
+            rgb[25] = (byte)Math.Clamp((int)Math.Round(g * scale), 0, 255);
+            rgb[26] = (byte)Math.Clamp((int)Math.Round(b * scale), 0, 255);
+        }
+
+        /// <summary>"Один цвет" / "Кнопки": the buttons get brightness^ABXY_GAMMA (screen at 30% -> 55%). The controller has
+        /// one brightness for all LEDs, so it is set for the buttons, and the stick colors are dimmed back by the same
+        /// factor: the sticks keep the plain brightness. Returns the brightness to send.</summary>
+        static int AbxyBrightness(byte[] rgb, int bright, bool buttonsOnly)
+        {
+            if (bright <= 0) return bright;
+            double x = bright / 100.0, lifted = Math.Pow(x, ABXY_BRIGHT_GAMMA);
+            if (!buttonsOnly)  // sticks back to their own level: x of the full scale, sent at "lifted"
+                for (int i = 0; i < 24; i++) rgb[i] = (byte)Math.Clamp((int)Math.Round(rgb[i] * x / lifted), 0, 255);
+            return (int)Math.Round(lifted * 100);
+        }
+
+        /// <summary>LEDs 4..7 = left stick, 0..3 + 8 = right stick and ABXY (Joy-Con style split).</summary>
+        static float[] StaticTargets(string left, string right)
+        {
+            var t = new float[27];
+            try
+            {
+                var l = System.Drawing.ColorTranslator.FromHtml(left);
+                var r = System.Drawing.ColorTranslator.FromHtml(right);
+                for (int i = 0; i < 9; i++)
+                {
+                    var c = i is >= 4 and <= 7 ? l : r;
+                    t[i * 3] = c.R; t[i * 3 + 1] = c.G; t[i * 3 + 2] = c.B;
+                }
+            }
+            catch { }
+            return t;
+        }
+
+        /// <summary>LED 8 = ABXY, the stick rings stay dark.</summary>
+        static float[] ButtonsTargets(string color)
+        {
+            var t = new float[27];
+            try
+            {
+                var c = System.Drawing.ColorTranslator.FromHtml(color);
+                t[24] = c.R; t[25] = c.G; t[26] = c.B;
+            }
+            catch { }
+            return t;
+        }
+
+        public void Dispose()
+        {
+            SystemEvents.SessionSwitch -= _sessionSwitch;
+            if (_thread.IsAlive)
+            {
+                _run = false;
+                _thread.Join(2000);
+            }
+            _leds.Dispose();
+        }
+    }
+}

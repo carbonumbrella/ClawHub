@@ -1,28 +1,66 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace ClawHub
 {
     public static class DisplayEngine
     {
-        private const string DisplayOverridePath = @"SYSTEM\CurrentControlSet\Enum\DISPLAY\CSW0801\4&8f346&1&UID8388688\Device Parameters\EDID_OVERRIDE";
-        private const string ClassOverridePath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}\0001\EDID_OVERRIDE";
-
         [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool InstallColorProfileW(string? pMachineName, string pProfileName);
 
         [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool UninstallColorProfileW(string? pMachineName, string pProfileName, bool bDeleteFile);
 
+        public static string? FindActiveDisplayEnumPath()
+        {
+            try
+            {
+                using var q = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, Active FROM WmiMonitorID WHERE Active = True");
+                foreach (ManagementObject o in q.Get())
+                {
+                    string? inst = o["InstanceName"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(inst)) continue;
+                    inst = Regex.Replace(inst, @"_[0-9]+$", "");
+                    string rel = $@"SYSTEM\CurrentControlSet\Enum\{inst}\Device Parameters";
+                    using var k = Registry.LocalMachine.OpenSubKey(rel);
+                    if (k?.GetValue("EDID") != null) return rel;
+                }
+            }
+            catch { }
+
+            try
+            {
+                using var root = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\DISPLAY");
+                if (root == null) return null;
+                foreach (string model in root.GetSubKeyNames())
+                {
+                    using var mk = root.OpenSubKey(model);
+                    if (mk == null) continue;
+                    foreach (string inst in mk.GetSubKeyNames())
+                    {
+                        string rel = $@"SYSTEM\CurrentControlSet\Enum\DISPLAY\{model}\{inst}\Device Parameters";
+                        using var dp = Registry.LocalMachine.OpenSubKey(rel);
+                        if (dp?.GetValue("EDID") != null) return rel;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         public static bool IsCustomResolutionInstalled()
         {
             try
             {
-                using var k = Registry.LocalMachine.OpenSubKey(DisplayOverridePath);
+                string? devParams = FindActiveDisplayEnumPath();
+                if (devParams == null) return false;
+                using var k = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
                 return k?.GetValue("0") != null;
             }
             catch { return false; }
@@ -30,43 +68,73 @@ namespace ClawHub
 
         public static (bool Ok, string Message) InstallCustomResolutions()
         {
-            var bin = ExtractResource("ClawHub.Assets.edid_custom.bin", "edid_custom.bin");
-            if (bin == null) return (false, "Не найден встроенный edid_custom.bin");
+            string script = """
+$ErrorActionPreference = 'Stop'
+$active = Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction SilentlyContinue | Where-Object { $_.Active -eq $true } | Select-Object -First 1
+if ($active) {
+    $inst = $active.InstanceName -replace '_[0-9]+$', ''
+    $dp = "HKLM:\SYSTEM\CurrentControlSet\Enum\$inst\Device Parameters"
+} else {
+    $dp = (Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\DISPLAY" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Property -contains "EDID" } | Select-Object -First 1).PSPath
+}
+if (-not $dp -or -not (Test-Path $dp)) { throw "Active display EDID not found" }
 
-            string script = $@"
-$bytes = [System.IO.File]::ReadAllBytes('{bin}')
-$b0 = $bytes[0..127]
-$b1 = $bytes[128..255]
-foreach ($p in @('HKLM:\{DisplayOverridePath}', 'HKLM:\{ClassOverridePath}')) {{
-    if (-not (Test-Path $p)) {{ New-Item -Path $p -Force | Out-Null }}
-    Set-ItemProperty -Path $p -Name '0' -Value $b0 -Type Binary
-    Set-ItemProperty -Path $p -Name '1' -Value $b1 -Type Binary
-}}
-pnputil /restart-device 'PCI\VEN_8086&DEV_64A0&SUBSYS_146C1462&REV_04\3&11583659&0&10' | Out-Null
-";
-            return RunElevatedPowerShell(script, "Разрешения 1600x1000 и 1536x960 установлены (EDID_OVERRIDE).");
+$orig = (Get-ItemProperty -Path $dp).EDID
+if (-not $orig -or $orig.Length -lt 128) { throw "Invalid EDID length" }
+
+$mod = [byte[]]$orig.Clone()
+# Inject Standard Timings: 1600x1000@120Hz, 1600x1000@60Hz, 1536x960@120Hz, 1536x960@60Hz
+$mod[38] = 0xA9; $mod[39] = 0x3C
+$mod[40] = 0xA9; $mod[41] = 0x00
+$mod[42] = 0xA1; $mod[43] = 0x3C
+$mod[44] = 0xA1; $mod[45] = 0x00
+$sum = 0; for ($i = 0; $i -lt 127; $i++) { $sum += $mod[$i] }
+$mod[127] = [byte]((256 - ($sum % 256)) % 256)
+
+$ov1 = Join-Path $dp "EDID_OVERRIDE"
+if (-not (Test-Path $ov1)) { New-Item -Path $ov1 -Force | Out-Null }
+Set-ItemProperty -Path $ov1 -Name "0" -Value $mod[0..127] -Type Binary
+if ($mod.Length -ge 256) { Set-ItemProperty -Path $ov1 -Name "1" -Value $mod[128..255] -Type Binary }
+
+$driver = (Get-ItemProperty -Path (Split-Path $dp -Parent) -ErrorAction SilentlyContinue).Driver
+if ($driver) {
+    $ov2 = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$driver\EDID_OVERRIDE"
+    if (-not (Test-Path $ov2)) { New-Item -Path $ov2 -Force | Out-Null }
+    Set-ItemProperty -Path $ov2 -Name "0" -Value $mod[0..127] -Type Binary
+    if ($mod.Length -ge 256) { Set-ItemProperty -Path $ov2 -Name "1" -Value $mod[128..255] -Type Binary }
+}
+
+$gpu = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
+if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
+""";
+            return RunElevatedPowerShell(script, Lang.S("ResInstallOk"));
         }
 
         public static (bool Ok, string Message) RemoveCustomResolutions()
         {
-            string script = $@"
-foreach ($p in @('HKLM:\{DisplayOverridePath}', 'HKLM:\{ClassOverridePath}')) {{
-    if (Test-Path $p) {{ Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue }}
-}}
-pnputil /restart-device 'PCI\VEN_8086&DEV_64A0&SUBSYS_146C1462&REV_04\3&11583659&0&10' | Out-Null
-";
-            return RunElevatedPowerShell(script, "Кастомные разрешения удалены (EDID_OVERRIDE очищен).");
+            string script = """
+$ErrorActionPreference = 'Stop'
+Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\DISPLAY" -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -eq "EDID_OVERRIDE" } |
+    ForEach-Object { Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}" -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -eq "EDID_OVERRIDE" } |
+    ForEach-Object { Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+$gpu = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
+if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
+""";
+            return RunElevatedPowerShell(script, Lang.S("ResRemoveOk"));
         }
 
         public static (bool Ok, string Message) ApplyColorProfile6500K()
         {
             var icm = ExtractResource("ClawHub.Assets.PN8007QB1_2_cal.icm", "PN8007QB1_2_cal.icm");
-            if (icm == null) return (false, "Не найден встроенный цветовой профиль.");
+            if (icm == null) return (false, Lang.S("ColorMissing"));
             try
             {
                 InstallColorProfileW(null, icm);
                 Process.Start(new ProcessStartInfo("colorcpl.exe") { UseShellExecute = true });
-                return (true, "Профиль PN8007QB1_2_cal.icm установлен в систему. Выберите его в открывшемся окне «Управление цветом» по умолчанию.");
+                return (true, Lang.S("ColorApplyOk"));
             }
             catch (Exception ex)
             {
@@ -80,7 +148,7 @@ pnputil /restart-device 'PCI\VEN_8086&DEV_64A0&SUBSYS_146C1462&REV_04\3&11583659
             {
                 var icm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"spool\drivers\color\PN8007QB1_2_cal.icm");
                 if (File.Exists(icm)) UninstallColorProfileW(null, icm, true);
-                return (true, "Профиль 6500K удален, восстановлен профиль по умолчанию.");
+                return (true, Lang.S("ColorRemoveOk"));
             }
             catch (Exception ex)
             {
@@ -111,10 +179,10 @@ pnputil /restart-device 'PCI\VEN_8086&DEV_64A0&SUBSYS_146C1462&REV_04\3&11583659
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
                 using var p = Process.Start(psi);
-                if (p == null) return (false, "Не удалось запустить PowerShell с правами администратора.");
-                p.WaitForExit(20000);
+                if (p == null) return (false, Lang.S("UacFail"));
+                if (!p.WaitForExit(30000)) return (false, Lang.S("TimeoutErr"));
                 try { File.Delete(tmp); } catch { }
-                return p.ExitCode == 0 ? (true, successMsg) : (false, $"Ошибка выполнения (код {p.ExitCode}).");
+                return p.ExitCode == 0 ? (true, successMsg) : (false, Lang.F("ExitCodeErr", p.ExitCode));
             }
             catch (Exception ex)
             {

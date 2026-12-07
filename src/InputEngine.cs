@@ -1,24 +1,401 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Windows.Devices.Sensors;
 
 namespace ClawHub
 {
-    public static class InputEngine
+    public sealed class InputEngine : IDisposable
     {
-        public static bool IsHapticsEnabled { get; private set; }
-        public static bool IsAutoRotateEnabled { get; private set; }
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, WM_KEYUP = 0x0101, WM_SYSKEYUP = 0x0105;
+        private const uint LLKHF_INJECTED = 0x10;
+        private const uint WM_TIMER = 0x0113;
+        private const int HookRefreshMs = 30000;
+        private const long StalePulseMs = 60;
 
-        public static string EnableAll()
+        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int left, top, right, bottom; }
+        [StructLayout(LayoutKind.Sequential)] private struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public UIntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)] private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int pt_x, pt_y; }
+        [StructLayout(LayoutKind.Sequential)] private struct XINPUT_VIBRATION { public ushort wLeftMotorSpeed, wRightMotorSpeed; }
+        [StructLayout(LayoutKind.Sequential)] private struct XINPUT_GAMEPAD { public ushort wButtons; public byte bLeftTrigger, bRightTrigger; public short sThumbLX, sThumbLY, sThumbRX, sThumbRY; }
+        [StructLayout(LayoutKind.Sequential)] private struct XINPUT_STATE { public uint dwPacketNumber; public XINPUT_GAMEPAD Gamepad; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DEVMODE
         {
-            IsHapticsEnabled = true;
-            IsAutoRotateEnabled = true;
-            return "Виброотклик клавиатуры (XInput) и автоповорот экрана (WinRT) включены.";
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public ushort dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public uint dmFields;
+            public int dmPositionX, dmPositionY;
+            public uint dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public ushort dmLogPixels;
+            public uint dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+            public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
         }
 
-        public static string DisableAll()
+        private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr GetModuleHandle(string? lpModuleName);
+        [DllImport("user32.dll")] private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+        [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG lpMsg);
+        [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+        [DllImport("user32.dll", SetLastError = true)] private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint interval, IntPtr callback);
+        [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr window, UIntPtr id);
+        [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int EnumDisplaySettings(string? dev, int mode, ref DEVMODE dm);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ChangeDisplaySettingsEx(string? dev, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr lp);
+        [DllImport("xinput1_4.dll")] private static extern uint XInputSetState(uint dwUserIndex, ref XINPUT_VIBRATION pVibration);
+        [DllImport("xinput1_4.dll")] private static extern uint XInputGetState(uint dwUserIndex, out XINPUT_STATE pState);
+        [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint uPeriod);
+        [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint uPeriod);
+
+        [ComImport, Guid("D5120AA3-46BA-44C5-822D-CA8092C1FC72")] private class FrameworkInputPane { }
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("5752238B-24F0-495A-82F1-2FD593056796")]
+        private interface IFrameworkInputPane
         {
-            IsHapticsEnabled = false;
-            IsAutoRotateEnabled = false;
-            return "Виброотклик и перехват автоповорота отключены.";
+            void Advise([MarshalAs(UnmanagedType.IUnknown)] object pHandler, out uint pdwCookie);
+            void AdviseWithHWND(IntPtr hwnd, [MarshalAs(UnmanagedType.IUnknown)] object pHandler, out uint pdwCookie);
+            void Unadvise(uint dwCookie);
+            void Location(out RECT prcInputPaneScreenLocation);
+        }
+
+        private const int ENUM_CURRENT_SETTINGS = -1;
+        private const uint DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYORIENTATION = 0x80;
+        private const uint CDS_UPDATEREGISTRY = 0x01;
+        private const uint DMDO_90 = 1, DMDO_270 = 3;
+        private const ushort XINPUT_A = 0x1000, XINPUT_B = 0x2000, XINPUT_X = 0x4000, XINPUT_Y = 0x8000;
+        private const byte VK_BACK = 0x08, VK_RETURN = 0x0D, VK_MENU = 0x12, VK_UP = 0x26, VK_APPS = 0x5D;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint WM_QUIT = 0x0012;
+
+        private static readonly int[] RotateMap = [0, 3, 2, 1];
+        private readonly object _motorLock = new();
+        private readonly AutoResetEvent _pulseSignal = new(false);
+        private readonly BlockingCollection<long> _work = new(32);
+        private readonly HashSet<uint> _down = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        private volatile bool _run = true;
+        private volatile bool _haptics;
+        private volatile bool _explorerNav;
+        private volatile bool _autoRotate;
+        private volatile int _strength = 1; // 0=soft(20), 1=medium(35), 2=strong(60)
+        private long _motorDeadline;
+        private long _visTick = -100000;
+        private bool _visCached;
+        private IFrameworkInputPane? _fip;
+        private HookProc? _proc;
+        private IntPtr _hook;
+        private long _lastHookActivity;
+        private uint _hookThreadId;
+
+        private readonly Thread _motorThread, _workThread, _pollThread, _rotateThread, _hookThread;
+
+        public InputEngine(HubSettings s)
+        {
+            UpdateSettings(s);
+            try { timeBeginPeriod(1); } catch { }
+            SetMotors(0, 0);
+
+            _motorThread = new Thread(MotorLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+            _workThread = new Thread(WorkLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+            _workThread.SetApartmentState(ApartmentState.STA);
+            _pollThread = new Thread(PollLoop) { IsBackground = true };
+            _rotateThread = new Thread(RotateLoop) { IsBackground = true };
+            _hookThread = new Thread(HookLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+
+            _motorThread.Start();
+            _workThread.Start();
+            _pollThread.Start();
+            _rotateThread.Start();
+            _hookThread.Start();
+        }
+
+        public void UpdateSettings(HubSettings s)
+        {
+            _haptics = s.HapticsEnabled;
+            _strength = Math.Clamp(s.HapticStrength, 0, 2);
+            _explorerNav = s.ExplorerNavEnabled;
+            _autoRotate = s.AutoRotateEnabled;
+        }
+
+        public void Pulse()
+        {
+            int pct = _strength switch { 0 => 20, 2 => 60, _ => 35 };
+            ushort speed = (ushort)(pct * 65535 / 100);
+            lock (_motorLock)
+            {
+                SetMotors(speed, speed);
+                _motorDeadline = _clock.ElapsedMilliseconds + 12;
+            }
+            _pulseSignal.Set();
+        }
+
+        private void SetMotors(ushort left, ushort right)
+        {
+            lock (_motorLock)
+            {
+                var v = new XINPUT_VIBRATION { wLeftMotorSpeed = left, wRightMotorSpeed = right };
+                try { XInputSetState(0, ref v); } catch { }
+            }
+        }
+
+        private void HookLoop()
+        {
+            _hookThreadId = GetCurrentThreadId();
+            _proc = HookCallback;
+            RefreshHook();
+            UIntPtr timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, HookRefreshMs, IntPtr.Zero);
+            try
+            {
+                while (_run && GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (msg.message == WM_TIMER && msg.hwnd == IntPtr.Zero && msg.wParam.ToInt64() == (long)timer.ToUInt64())
+                    {
+                        if (_clock.ElapsedMilliseconds - _lastHookActivity >= HookRefreshMs) RefreshHook();
+                        continue;
+                    }
+                    TranslateMessage(ref msg);
+                    DispatchMessage(ref msg);
+                }
+            }
+            finally
+            {
+                if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
+                if (_hook != IntPtr.Zero) { UnhookWindowsHookEx(_hook); _hook = IntPtr.Zero; }
+            }
+        }
+
+        private void RefreshHook()
+        {
+            if (_proc == null) return;
+            IntPtr next = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
+            if (next == IntPtr.Zero) return;
+            if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+            _hook = next;
+            _down.Clear();
+            _lastHookActivity = _clock.ElapsedMilliseconds;
+        }
+
+        private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0)
+            {
+                _lastHookActivity = _clock.ElapsedMilliseconds;
+                int m = wParam.ToInt32();
+                try
+                {
+                    var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                    if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN)
+                    {
+                        bool injected = (k.flags & LLKHF_INJECTED) != 0;
+                        if (_haptics && _down.Add(k.vkCode) && injected)
+                            _work.TryAdd(_clock.ElapsedMilliseconds, 0);
+                    }
+                    else if (m == WM_KEYUP || m == WM_SYSKEYUP)
+                    {
+                        _down.Remove(k.vkCode);
+                    }
+                }
+                catch { }
+            }
+            return CallNextHookEx(_hook, nCode, wParam, lParam);
+        }
+
+        private void MotorLoop()
+        {
+            while (_run)
+            {
+                int delay = Timeout.Infinite;
+                lock (_motorLock)
+                {
+                    if (_motorDeadline != 0)
+                    {
+                        long rem = _motorDeadline - _clock.ElapsedMilliseconds;
+                        if (rem <= 0) { SetMotors(0, 0); _motorDeadline = 0; }
+                        else delay = (int)rem;
+                    }
+                }
+                _pulseSignal.WaitOne(delay);
+            }
+        }
+
+        private void WorkLoop()
+        {
+            foreach (long t0 in _work.GetConsumingEnumerable())
+            {
+                if (!_run) break;
+                if (_clock.ElapsedMilliseconds - t0 > StalePulseMs) continue;
+                if (_haptics && KeyboardVisibleCached() && _clock.ElapsedMilliseconds - t0 <= StalePulseMs)
+                    Pulse();
+            }
+        }
+
+        private bool KeyboardVisibleCached()
+        {
+            long now = _clock.ElapsedMilliseconds;
+            if (now - _visTick > 100)
+            {
+                try
+                {
+                    _fip ??= (IFrameworkInputPane)new FrameworkInputPane();
+                    _fip.Location(out RECT r);
+                    _visCached = !(r.left == 0 && r.top == 0 && r.right == 0 && r.bottom == 0);
+                    _visTick = _clock.ElapsedMilliseconds;
+                }
+                catch
+                {
+                    _fip = null;
+                    _visCached = false;
+                    _visTick = _clock.ElapsedMilliseconds + 900;
+                }
+            }
+            return _visCached;
+        }
+
+        private void PollLoop()
+        {
+            const long FocusGraceMs = 250;
+            ushort prev = 0;
+            IntPtr lastHwnd = IntPtr.Zero;
+            long enteredAt = 0;
+            var sb = new StringBuilder(64);
+            while (_run)
+            {
+                int sleepMs = 80;
+                try
+                {
+                    IntPtr fg = _explorerNav ? GetForegroundExplorer(sb) : IntPtr.Zero;
+                    if (fg != IntPtr.Zero && XInputGetState(0, out XINPUT_STATE st) == 0)
+                    {
+                        sleepMs = 20;
+                        ushort now = st.Gamepad.wButtons;
+                        long tick = _clock.ElapsedMilliseconds;
+                        if (fg != lastHwnd) { lastHwnd = fg; enteredAt = tick; prev = now; }
+                        else if (tick - enteredAt < FocusGraceMs) { prev = now; }
+                        else
+                        {
+                            ushort pressed = (ushort)(now & ~prev);
+                            if ((pressed & XINPUT_A) != 0) { Tap(VK_RETURN); if (_haptics) Pulse(); }
+                            if ((pressed & XINPUT_Y) != 0) { TapWith(VK_MENU, VK_UP); if (_haptics) Pulse(); }
+                            if ((pressed & XINPUT_B) != 0) { Tap(VK_BACK); if (_haptics) Pulse(); }
+                            if ((pressed & XINPUT_X) != 0) { Tap(VK_APPS); if (_haptics) Pulse(); }
+                            prev = now;
+                        }
+                    }
+                    else { lastHwnd = IntPtr.Zero; prev = 0; }
+                }
+                catch { }
+                Thread.Sleep(sleepMs);
+            }
+        }
+
+        private static IntPtr GetForegroundExplorer(StringBuilder sb)
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return IntPtr.Zero;
+            sb.Length = 0;
+            GetClassName(h, sb, sb.Capacity);
+            return sb.ToString() == "CabinetWClass" ? h : IntPtr.Zero;
+        }
+
+        private void RotateLoop()
+        {
+            SimpleOrientationSensor? sensor = null;
+            int candidate = -1, stable = 0, lastApplied = -1;
+            while (_run)
+            {
+                try
+                {
+                    if (!_autoRotate) { Thread.Sleep(600); continue; }
+                    if (!IsAutoRotateProvisioned() || !IsRotationUnlocked()) { Thread.Sleep(700); lastApplied = -1; continue; }
+                    sensor ??= SimpleOrientationSensor.GetDefault();
+                    if (sensor == null) { Thread.Sleep(1000); continue; }
+                    int ori = (int)sensor.GetCurrentOrientation();
+                    if (ori >= 4) { Thread.Sleep(400); continue; }
+                    int target = RotateMap[ori & 3] & 3;
+                    if (target == candidate) { if (stable < 2) stable++; }
+                    else { candidate = target; stable = 1; }
+                    if (stable >= 2 && target != lastApplied && SetDisplayOrientation((uint)target))
+                        lastApplied = target;
+                }
+                catch { sensor = null; }
+                Thread.Sleep(400);
+            }
+        }
+
+        public static bool IsAutoRotateProvisioned()
+        {
+            try
+            {
+                using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation");
+                return k != null && Convert.ToInt32(k.GetValue("SlateEnable") ?? 0) != 0 && Convert.ToInt32(k.GetValue("SensorPresent") ?? 0) != 0;
+            }
+            catch { return false; }
+        }
+
+        public static bool IsRotationUnlocked()
+        {
+            try
+            {
+                using var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation");
+                object? v = k?.GetValue("Enable");
+                return v == null || Convert.ToInt32(v) != 0;
+            }
+            catch { return true; }
+        }
+
+        private static bool SetDisplayOrientation(uint dmdo)
+        {
+            string? dev = null;
+            try { dev = Screen.PrimaryScreen?.DeviceName; } catch { }
+            var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+            if (EnumDisplaySettings(dev, ENUM_CURRENT_SETTINGS, ref dm) == 0 || dm.dmPelsWidth == 0) return false;
+            if (dm.dmDisplayOrientation == dmdo) return true;
+            uint lw = dm.dmPelsWidth, lh = dm.dmPelsHeight;
+            if (dm.dmDisplayOrientation == DMDO_90 || dm.dmDisplayOrientation == DMDO_270) (lw, lh) = (lh, lw);
+            bool portrait = dmdo == DMDO_90 || dmdo == DMDO_270;
+            dm.dmPelsWidth = portrait ? lh : lw;
+            dm.dmPelsHeight = portrait ? lw : lh;
+            dm.dmDisplayOrientation = dmdo;
+            dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
+            return ChangeDisplaySettingsEx(dev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero) == 0;
+        }
+
+        private static void Tap(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+        private static void TapWith(byte mod, byte vk)
+        {
+            keybd_event(mod, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(mod, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public void Dispose()
+        {
+            _run = false;
+            _work.CompleteAdding();
+            _pulseSignal.Set();
+            if (_hookThreadId != 0) PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            try { _hookThread.Join(300); } catch { }
+            try { timeEndPeriod(1); } catch { }
+            SetMotors(0, 0);
         }
     }
 }

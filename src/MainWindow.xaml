@@ -1,7 +1,8 @@
 <Window x:Class="ClawHub.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ClawHub" Width="840" Height="600" ResizeMode="NoResize"
+        xmlns:local="clr-namespace:ClawHub"
+        Title="ClawHub" Width="860" SizeToContent="Height" MaxHeight="760" ResizeMode="NoResize"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="True" UseLayoutRounding="True"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="{DynamicResource Fg}">
@@ -75,85 +76,117 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="ClawHub" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.1.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.2.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Тема" Style="{StaticResource Flat}" Click="BtnTheme_Click" Margin="0,0,6,0" Padding="10,5"/>
-                    <Button Content="EN / RU" Style="{StaticResource Flat}" Click="BtnLang_Click" Margin="0,0,8,0" Padding="10,5"/>
-                    <Button Style="{StaticResource Close}" Click="CloseBtn_Click" ToolTip="Закрыть"/>
+                    <Button x:Name="BtnTheme" Content="{DynamicResource Str_ThemeBtn}" Style="{StaticResource Flat}" Click="BtnTheme_Click" Margin="0,0,6,0" Padding="10,5"/>
+                    <Button x:Name="BtnLang" Content="{DynamicResource Str_LangBtnAuto}" Style="{StaticResource Flat}" Click="BtnLang_Click" Margin="0,0,8,0" Padding="10,5"/>
+                    <Button Style="{StaticResource Close}" Click="CloseBtn_Click" ToolTip="{DynamicResource Str_CloseTip}"/>
                 </StackPanel>
             </Grid>
 
             <!-- Tab Navigation -->
             <Border Grid.Row="1" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Margin="0,0,0,12">
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="NavTab0" Content="Экран и VRR" GroupName="nav" Style="{StaticResource NavTab}" IsChecked="True" Tag="0" Checked="NavTab_Checked"/>
-                    <RadioButton x:Name="NavTab1" Content="Сон и питание" GroupName="nav" Style="{StaticResource NavTab}" Tag="1" Checked="NavTab_Checked"/>
-                    <RadioButton x:Name="NavTab2" Content="Подсветка" GroupName="nav" Style="{StaticResource NavTab}" Tag="2" Checked="NavTab_Checked"/>
-                    <RadioButton x:Name="NavTab3" Content="Ввод и экран" GroupName="nav" Style="{StaticResource NavTab}" Tag="3" Checked="NavTab_Checked"/>
-                    <RadioButton x:Name="NavTab4" Content="Дополнительно" GroupName="nav" Style="{StaticResource NavTab}" Tag="4" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab0" Content="{DynamicResource Str_Tab0}" GroupName="nav" Style="{StaticResource NavTab}" IsChecked="True" Tag="0" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab1" Content="{DynamicResource Str_Tab1}" GroupName="nav" Style="{StaticResource NavTab}" Tag="1" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab2" Content="{DynamicResource Str_Tab2}" GroupName="nav" Style="{StaticResource NavTab}" Tag="2" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab3" Content="{DynamicResource Str_Tab3}" GroupName="nav" Style="{StaticResource NavTab}" Tag="3" Checked="NavTab_Checked"/>
                 </StackPanel>
             </Border>
 
             <!-- Content Panels -->
             <Grid Grid.Row="2">
-                <!-- Tab 0: Экран и VRR -->
+                <!-- TAB 0: Display & VRR -->
                 <ScrollViewer x:Name="Panel0" Visibility="Visible" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="INTEL ARC SYNC (VRR) И LFC" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock x:Name="TxtVrrStatus" Text="Чтение состояния Arc Sync..." Foreground="{DynamicResource Fg}" FontSize="12.5" Margin="0,0,0,6"/>
-                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
-                                    <UniformGrid Rows="1">
-                                        <RadioButton x:Name="Vrr48" Content="48..120 Гц (EXCELLENT)" GroupName="vrr" Style="{StaticResource Seg}"/>
-                                        <RadioButton x:Name="Vrr60" Content="60..120 Гц (Заводской)" GroupName="vrr" Style="{StaticResource Seg}"/>
-                                        <RadioButton x:Name="VrrOff" Content="VRR Выкл" GroupName="vrr" Style="{StaticResource Seg}"/>
-                                    </UniformGrid>
-                                </Border>
-                                <DockPanel Margin="0,0,0,8">
-                                    <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                    <StackPanel>
-                                        <TextBlock Text="LFC (Low Framerate Compensation)" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="Сглаживание при падении FPS ниже нижней границы VRR" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left column: VRR & LFC -->
+                        <StackPanel Grid.Column="0">
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecVrr}" Style="{StaticResource Label}" Margin="0"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipVrr}"/>
+                            </StackPanel>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtVrrStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{DynamicResource Str_LfcTitle}" FontWeight="SemiBold" FontSize="12"/>
+                                            <TextBlock Text="{DynamicResource Str_LfcSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="ChkVrrCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkVrrCheckLogon_Changed" Unchecked="ChkVrrCheckLogon_Changed"/>
+                                        <TextBlock Text="{DynamicResource Str_VrrCheckLogon}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="{DynamicResource Str_BtnApplyVrr}" Style="{StaticResource Flat}" Click="BtnVrrApply_Click" Margin="0,0,8,0" Padding="12,6"/>
+                                        <Button Content="{DynamicResource Str_BtnDefaultVrr}" Style="{StaticResource Flat}" Click="BtnVrrDefault_Click" Padding="12,6"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecRotate}" Style="{StaticResource Label}" Margin="0"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipRotate}"/>
+                            </StackPanel>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <DockPanel>
+                                    <CheckBox x:Name="ChkAutoRotate" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
+                                    <StackPanel Margin="0,0,10,0">
+                                        <TextBlock Text="{DynamicResource Str_RotateTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock x:Name="TxtRotateStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="Применить VRR и LFC" Style="{StaticResource Flat}" Click="BtnVrrApply_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                    <Button Content="Откат: Заводской (60..120 Гц)" Style="{StaticResource Flat}" Click="BtnVrrDefault_Click" Padding="12,6"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Border>
+                        </StackPanel>
 
-                        <TextBlock Text="РАЗРЕШЕНИЯ 16:10 (1600X1000 И 1536X960)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock x:Name="TxtResStatus" Text="Статус EDID_OVERRIDE: проверка..." Foreground="{DynamicResource Fg}" FontSize="12.5" Margin="0,0,0,3"/>
-                                <TextBlock Text="Добавляет 1600x1000 (1.20x) и 1536x960 (1.25x) без потери VRR и перезапускает видеодрайвер." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="Установить (UAC)" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0" Padding="12,6"/>
-                                    <Button Content="Откат: Удалить из реестра (UAC)" Style="{StaticResource Flat}" Click="BtnResRemove_Click" Padding="12,6"/>
-                                </StackPanel>
+                        <!-- Right column: Resolutions & Color Profile -->
+                        <StackPanel Grid.Column="2">
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecRes}" Style="{StaticResource Label}" Margin="0"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipRes}"/>
                             </StackPanel>
-                        </Border>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtResStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0" Padding="12,6"/>
+                                        <Button Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click" Padding="12,6"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
 
-                        <TextBlock Text="ЦВЕТОВОЙ ПРОФИЛЬ 6500K (D65)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
-                            <DockPanel>
-                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                    <Button Content="Установить 6500K" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,6,0" Padding="12,6"/>
-                                    <Button Content="Откат: Удалить" Style="{StaticResource Flat}" Click="BtnColorRestore_Click" Padding="12,6"/>
+                            <TextBlock Text="{DynamicResource Str_SecColor}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Str_ColorTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                    <TextBlock Text="{DynamicResource Str_ColorSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="{DynamicResource Str_BtnColorApply}" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,8,0" Padding="12,6"/>
+                                        <Button Content="{DynamicResource Str_BtnColorRemove}" Style="{StaticResource Flat}" Click="BtnColorRestore_Click" Padding="12,6"/>
+                                    </StackPanel>
                                 </StackPanel>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="Калиброванный .icm профиль экрана" FontWeight="SemiBold" FontSize="12.5"/>
-                                    <TextBlock Text="Точка белого 6500K вместо заводских ~7850K" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                    </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
                 </ScrollViewer>
 
-                <!-- Tab 1: Сон и питание -->
+                <!-- TAB 1: Sleep & Power -->
                 <ScrollViewer x:Name="Panel1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -164,242 +197,297 @@
 
                         <!-- Left column -->
                         <StackPanel Grid.Column="0">
-                            <TextBlock Text="ПРОФИЛЬ СНА" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecProfile}" Style="{StaticResource Label}" Margin="0"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipProfile}"/>
+                            </StackPanel>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
                                 <StackPanel>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,6">
                                         <UniformGrid Rows="1">
-                                            <RadioButton x:Name="ProfPortable" Content="Портатив" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepPortable_Click"/>
-                                            <RadioButton x:Name="ProfHibernate" Content="Гиберн." GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepHibernate_Click"/>
-                                            <RadioButton x:Name="ProfAlways" Content="Сон везде" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepAlways_Click"/>
-                                            <RadioButton x:Name="ProfCustom" Content="Свой" GroupName="sleepProf" Style="{StaticResource Seg}" IsEnabled="False"/>
+                                            <RadioButton x:Name="ProfPortable" Content="{DynamicResource Str_ProfPortable}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepPortable_Click"/>
+                                            <RadioButton x:Name="ProfHibernate" Content="{DynamicResource Str_ProfHibernate}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepHibernate_Click"/>
+                                            <RadioButton x:Name="ProfAlways" Content="{DynamicResource Str_ProfSleepAll}" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepAlways_Click"/>
+                                            <RadioButton x:Name="ProfCustom" Content="{DynamicResource Str_ProfCustom}" GroupName="sleepProf" Style="{StaticResource Seg}" IsEnabled="False"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock x:Name="TxtSleepStatus" Text="Загрузка состояния..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="TxtSleepStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                    <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,6,0,0" Padding="10,4"/>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="ТАЙМЕРЫ ПРОСТОЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <TextBlock Text="{DynamicResource Str_SecTimers}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
                                 <StackPanel>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
                                         <UniformGrid Rows="1">
-                                            <RadioButton Content="От батареи" GroupName="pwrSrc" Style="{StaticResource Seg}" IsChecked="True"/>
-                                            <RadioButton Content="От сети" GroupName="pwrSrc" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="PwrSrcDc" Content="{DynamicResource Str_SrcDc}" GroupName="pwrSrc" Style="{StaticResource Seg}" IsChecked="True" Checked="PwrSrc_Changed"/>
+                                            <RadioButton x:Name="PwrSrcAc" Content="{DynamicResource Str_SrcAc}" GroupName="pwrSrc" Style="{StaticResource Seg}" Checked="PwrSrc_Changed"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="Сон при простое" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
+                                    <TextBlock Text="{DynamicResource Str_SleepAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
                                         <UniformGrid Rows="1">
-                                            <RadioButton Content="Выкл" GroupName="slpT" Style="{StaticResource Seg}"/>
-                                            <RadioButton Content="5 м" GroupName="slpT" Style="{StaticResource Seg}"/>
-                                            <RadioButton Content="10 м" GroupName="slpT" Style="{StaticResource Seg}" IsChecked="True"/>
-                                            <RadioButton Content="30 м" GroupName="slpT" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="SlpOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
+                                            <RadioButton x:Name="Slp5" Content="{DynamicResource Str_M5}" Tag="300" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
+                                            <RadioButton x:Name="Slp10" Content="{DynamicResource Str_M10}" Tag="600" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
+                                            <RadioButton x:Name="Slp30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="Гибернация после сна" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
+                                    <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
                                     <Border Style="{StaticResource SegBox}">
                                         <UniformGrid Rows="1">
-                                            <RadioButton Content="Выкл" GroupName="hibT" Style="{StaticResource Seg}"/>
-                                            <RadioButton Content="30 м" GroupName="hibT" Style="{StaticResource Seg}"/>
-                                            <RadioButton Content="1 ч" GroupName="hibT" Style="{StaticResource Seg}"/>
-                                            <RadioButton Content="3 ч" GroupName="hibT" Style="{StaticResource Seg}" IsChecked="True"/>
+                                            <RadioButton x:Name="HibOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                            <RadioButton x:Name="Hib10" Content="{DynamicResource Str_M10}" Tag="600" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                            <RadioButton x:Name="Hib30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                            <RadioButton x:Name="Hib1h" Content="{DynamicResource Str_H1}" Tag="3600" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                            <RadioButton x:Name="Hib2h" Content="{DynamicResource Str_H2}" Tag="7200" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                            <RadioButton x:Name="Hib3h" Content="{DynamicResource Str_H3}" Tag="10800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="ЖУРНАЛ ПРОБУЖДЕНИЙ (KERNEL-POWER 507)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <TextBlock Text="{DynamicResource Str_SecWakeLog}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
-                                <TextBlock x:Name="TxtLastSleep" Text="Нет данных о последнем сне." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 
                         <!-- Right column -->
                         <StackPanel Grid.Column="2">
-                            <TextBlock Text="КНОПКА ПИТАНИЯ И ЗАЩИТА" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <TextBlock Text="{DynamicResource Str_SecPowerBtn}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
                                 <StackPanel>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
                                         <UniformGrid Rows="1">
-                                            <RadioButton Content="Кнопка: Сон" GroupName="btnAct" Style="{StaticResource Seg}" IsChecked="True"/>
-                                            <RadioButton Content="Кнопка: Гибернация" GroupName="btnAct" Style="{StaticResource Seg}"/>
+                                            <RadioButton x:Name="BtnActSleep" Content="{DynamicResource Str_BtnSleep}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
+                                            <RadioButton x:Name="BtnActHib" Content="{DynamicResource Str_BtnHib}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
                                         </UniformGrid>
                                     </Border>
                                     <DockPanel Margin="0,0,0,6">
-                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Сеть во сне (Modern Standby)" FontSize="12" VerticalAlignment="Center"/>
+                                        <CheckBox x:Name="ChkStandbyNet" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <TextBlock Text="{DynamicResource Str_StandbyNet}" FontSize="12" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,6">
-                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Таймеры пробуждения (RTC)" FontSize="12" VerticalAlignment="Center"/>
+                                        <CheckBox x:Name="ChkRtcWake" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <TextBlock Text="{DynamicResource Str_RtcWake}" FontSize="12" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <CheckBox x:Name="ChkHybridSleep" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <TextBlock Text="{DynamicResource Str_HybridSleep}" FontSize="12" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <DockPanel>
-                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                        <TextBlock Text="Проверка при входе в Windows (--check)" FontSize="12" VerticalAlignment="Center"/>
+                                        <CheckBox x:Name="ChkSleepCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="ChkSleepCheckLogon_Click"/>
+                                        <TextBlock Text="{DynamicResource Str_SleepCheckLogon}" FontSize="12" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="ИСТОЧНИКИ ПРОБУЖДЕНИЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
                                 <StackPanel>
-                                    <TextBlock Text="Устройства wake_armed и задачи WakeToRun не обнаружены." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="Отключить (UAC)" Style="{StaticResource Flat}" Padding="10,5" Margin="0,0,6,0"/>
-                                        <Button Content="Скрыть" Style="{StaticResource Flat}" Padding="10,5" Margin="0,0,6,0"/>
-                                        <Button Content="Вернуть скрытые" Style="{StaticResource Flat}" Padding="10,5"/>
+                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Padding="10,5" Margin="0,0,6,0"/>
+                                        <Button x:Name="BtnWakeHide" Content="{DynamicResource Str_BtnWakeHide}" Style="{StaticResource Flat}" Click="BtnWakeHide_Click" Padding="10,5" Margin="0,0,6,0"/>
+                                        <Button x:Name="BtnWakeUnhide" Content="{DynamicResource Str_BtnWakeUnhide}" Style="{StaticResource Flat}" Click="BtnWakeUnhide_Click" Padding="10,5"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
 
                             <StackPanel Orientation="Horizontal">
-                                <Button Content="Экспорт .ps1" Style="{StaticResource Flat}" Padding="12,6" Margin="0,0,8,0"/>
-                                <Button Content="Откат: Сброс Windows" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" Padding="12,6"/>
+                                <Button Content="{DynamicResource Str_BtnExportPs1}" Style="{StaticResource Flat}" Click="BtnExportPs1_Click" Padding="12,6" Margin="0,0,8,0"/>
+                                <Button Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" Padding="12,6"/>
                             </StackPanel>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>
 
-                <!-- Tab 2: Подсветка -->
+                <!-- TAB 2: Ambilight -->
                 <ScrollViewer x:Name="Panel2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="СОСТОЯНИЕ И РЕЖИМ (CLAWAMBILIGHT)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,10">
-                                    <CheckBox x:Name="ChkAmbilightOn" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Включить динамическую подсветку" FontWeight="SemiBold" FontSize="13"/>
-                                        <TextBlock Text="Захват экрана через DXGI Desktop Duplication и запись HID 0x0F в RAM контроллера" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <TextBlock Text="Режим цветопередачи" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                <Border Style="{StaticResource SegBox}">
-                                    <UniformGrid Rows="1">
-                                        <RadioButton Content="Мягкий" GroupName="ambMode" Style="{StaticResource Seg}" IsChecked="True"/>
-                                        <RadioButton Content="Яркий" GroupName="ambMode" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="Кнопки ABXY" GroupName="ambMode" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="Как Joy-Con" GroupName="ambMode" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="Свой цвет" GroupName="ambMode" Style="{StaticResource Seg}"/>
-                                    </UniformGrid>
-                                </Border>
-                            </StackPanel>
-                        </Border>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
 
-                        <TextBlock Text="ЯРКОСТЬ И ЭНЕРГОСБЕРЕЖЕНИЕ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock Text="Уровень яркости" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
-                                    <UniformGrid Rows="1">
-                                        <RadioButton Content="25%" GroupName="ambBri" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="50%" GroupName="ambBri" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="75%" GroupName="ambBri" Style="{StaticResource Seg}" IsChecked="True"/>
-                                        <RadioButton Content="100%" GroupName="ambBri" Style="{StaticResource Seg}"/>
-                                    </UniformGrid>
-                                </Border>
-                                <DockPanel Margin="0,0,0,8">
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Эко-опрос от батареи" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="Снижает частоту обновления подсветки при работе от аккумулятора" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                        <!-- Left column -->
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{DynamicResource Str_SecAmbState}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="ChkAmbilightOn" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="AmbChanged" Unchecked="AmbChanged"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_AmbEnable}" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="{DynamicResource Str_AmbEnableSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock Text="{DynamicResource Str_AmbModeLabel}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton x:Name="AmbAmbient" Content="{DynamicResource Str_ModeAmbient}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
+                                            <RadioButton x:Name="AmbVibrant" Content="{DynamicResource Str_ModeVibrant}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
+                                            <RadioButton x:Name="AmbStatic" Content="{DynamicResource Str_ModeStatic}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
+                                            <RadioButton x:Name="AmbButtons" Content="{DynamicResource Str_ModeButtons}" GroupName="ambMode" Style="{StaticResource Seg}" Click="AmbMode_Click"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <StackPanel x:Name="AmbFpsBlock" Margin="0,0,0,4">
+                                        <TextBlock Text="{DynamicResource Str_SecFps}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                        <Border Style="{StaticResource SegBox}">
+                                            <UniformGrid Rows="1">
+                                                <RadioButton x:Name="AmbFps15" Content="15 FPS" GroupName="ambFps" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                                <RadioButton x:Name="AmbFps30" Content="30 FPS" GroupName="ambFps" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                                <RadioButton x:Name="AmbFps60" Content="60 FPS" GroupName="ambFps" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                            </UniformGrid>
+                                        </Border>
                                     </StackPanel>
-                                </DockPanel>
-                                <DockPanel>
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Запускать подсветку автоматически при входе" FontSize="12.5" VerticalAlignment="Center"/>
-                                </DockPanel>
-                            </StackPanel>
-                        </Border>
+                                    <StackPanel x:Name="AmbColorRow" Orientation="Horizontal" Margin="0,2,0,4">
+                                        <local:ColorPicker x:Name="PickLeftCtrl" Margin="0,0,8,0"/>
+                                        <local:ColorPicker x:Name="PickRightCtrl" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnJoyCon" Content="{DynamicResource Str_BtnJoyCon}" Style="{StaticResource Flat}" Click="BtnJoyCon_Click" Padding="10,5"/>
+                                        <StackPanel x:Name="AmbSwatches" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <Button Tag="#FFFFFF" Background="#FFFFFF" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#FFFFFF"/>
+                                            <Button Tag="#3E7BFA" Background="#3E7BFA" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#3E7BFA"/>
+                                            <Button Tag="#107C10" Background="#107C10" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#107C10"/>
+                                            <Button Tag="#FF3C28" Background="#FF3C28" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#FF3C28"/>
+                                            <Button Tag="#A855F7" Background="#A855F7" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#A855F7"/>
+                                            <Button Tag="#F59E0B" Background="#F59E0B" Style="{StaticResource SwatchBtn}" Click="BtnSwatch_Click" ToolTip="#F59E0B"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <TextBlock x:Name="TxtAmbStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
 
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="Применить" Style="{StaticResource Flat}" Click="BtnAmbilightStart_Click" Margin="0,0,8,0" Padding="12,6"/>
-                            <Button Content="Откат: Выключить и вернуть штатную подсветку" Style="{StaticResource Flat}" Click="BtnAmbilightStop_Click" Padding="12,6"/>
+                            <!-- Live LED preview strip -->
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <UniformGrid x:Name="LedPreviewGrid" Rows="1" Height="22"/>
+                            </Border>
                         </StackPanel>
-                    </StackPanel>
+
+                        <!-- Right column -->
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{DynamicResource Str_SecAmbTune}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton x:Name="AmbBrightFollow" Content="{DynamicResource Str_BrightFollow}" GroupName="ambBriSrc" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                            <RadioButton x:Name="AmbBrightManual" Content="{DynamicResource Str_BrightManual}" GroupName="ambBriSrc" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock x:Name="TxtAmbBrightVal" Text="100%" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
+                                        <Slider x:Name="SldAmbBright" Minimum="5" Maximum="100" Value="100" IsSnapToTickEnabled="True" TickFrequency="5" ValueChanged="SldAmbBright_ValueChanged"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{DynamicResource Str_SecSat}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,2"/>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock x:Name="TxtAmbSatVal" Text="1.8x" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
+                                        <Slider x:Name="SldAmbSat" Minimum="0.5" Maximum="3.0" Value="1.8" IsSnapToTickEnabled="True" TickFrequency="0.1" ValueChanged="SldAmbSat_ValueChanged"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{DynamicResource Str_SecSmooth}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,2"/>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <TextBlock x:Name="TxtAmbSmoothVal" Text="0.08" DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
+                                        <Slider x:Name="SldAmbSmooth" Minimum="0.02" Maximum="1.0" Value="0.08" IsSnapToTickEnabled="True" TickFrequency="0.02" ValueChanged="SldAmbSmooth_ValueChanged"/>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SegBox}">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton x:Name="AmbBatNormal" Content="{DynamicResource Str_BatNormal}" GroupName="ambBat" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                            <RadioButton x:Name="AmbBatEco" Content="{DynamicResource Str_BatEco}" GroupName="ambBat" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                            <RadioButton x:Name="AmbBatOff" Content="{DynamicResource Str_BatOff}" GroupName="ambBat" Style="{StaticResource Seg}" Click="AmbChanged"/>
+                                        </UniformGrid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
                 </ScrollViewer>
 
-                <!-- Tab 3: Ввод и экран -->
+                <!-- TAB 3: Input & System -->
                 <ScrollViewer x:Name="Panel3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="ВИБРООТКЛИК И НАВИГАЦИЯ (KBDHAPTIC)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Виброотклик экранной клавиатуры (XInput)" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="Тактильный импульс при нажатиях через IFrameworkInputPane" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <TextBlock Text="Сила импульса" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
-                                    <UniformGrid Rows="1">
-                                        <RadioButton Content="Мягкий" GroupName="hapStr" Style="{StaticResource Seg}"/>
-                                        <RadioButton Content="Средний" GroupName="hapStr" Style="{StaticResource Seg}" IsChecked="True"/>
-                                        <RadioButton Content="Сильный" GroupName="hapStr" Style="{StaticResource Seg}"/>
-                                    </UniformGrid>
-                                </Border>
-                                <DockPanel>
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Навигация в Проводнике геймпадом" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="A: открыть, B: назад, Y: вверх, X: контекстное меню" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                    </StackPanel>
-                                </DockPanel>
-                            </StackPanel>
-                        </Border>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
 
-                        <TextBlock Text="АВТОПОВОРОТ ЭКРАНА (WINRT)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Автоповорот экрана (SimpleOrientationSensor)" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="Синхронизируется с системным замком поворота Windows 11" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <DockPanel>
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Запускать модуль ввода при входе в систему" FontSize="12.5" VerticalAlignment="Center"/>
-                                </DockPanel>
-                            </StackPanel>
-                        </Border>
+                        <!-- Left column: Input (kbdhaptic) -->
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{DynamicResource Str_SecInput}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <CheckBox x:Name="ChkHaptics" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_HapticsTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="{DynamicResource Str_HapticsSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock Text="{DynamicResource Str_HapticStrength}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource SegBox}" Margin="0,0,8,0">
+                                            <UniformGrid Rows="1">
+                                                <RadioButton x:Name="HapSoft" Content="{DynamicResource Str_StrSoft}" GroupName="hapStr" Style="{StaticResource Seg}" Click="HapStrength_Click"/>
+                                                <RadioButton x:Name="HapMed" Content="{DynamicResource Str_StrMed}" GroupName="hapStr" Style="{StaticResource Seg}" Click="HapStrength_Click"/>
+                                                <RadioButton x:Name="HapStrong" Content="{DynamicResource Str_StrStrong}" GroupName="hapStr" Style="{StaticResource Seg}" Click="HapStrength_Click"/>
+                                            </UniformGrid>
+                                        </Border>
+                                        <Button Grid.Column="1" Content="{DynamicResource Str_BtnTestPulse}" Style="{StaticResource Flat}" Click="BtnTestPulse_Click" Padding="12,5"/>
+                                    </Grid>
+                                    <DockPanel>
+                                        <CheckBox x:Name="ChkExplorerNav" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkInputOption_Changed" Unchecked="ChkInputOption_Changed"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_NavTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="{DynamicResource Str_NavSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
 
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="Применить и запустить" Style="{StaticResource Flat}" Click="BtnInputEnable_Click" Margin="0,0,8,0" Padding="12,6"/>
-                            <Button Content="Откат: Отключить все перехваты" Style="{StaticResource Flat}" Click="BtnInputDisable_Click" Padding="12,6"/>
+                            <TextBlock Text="{DynamicResource Str_SecOpt}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Str_OptSub}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <Button Content="{DynamicResource Str_BtnOptGh}" Style="{StaticResource Flat}" Click="BtnOptimizeGitHub_Click" HorizontalAlignment="Left" Padding="12,6"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
 
-                <!-- Tab 4: Дополнительно -->
-                <ScrollViewer x:Name="Panel4" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="ОПТИМИЗАЦИЯ WINDOWS 11 (OPTIMIZE-HANDHELD)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock Text="Скрипт очистки ОС рекомендуется прогонять после крупных обновлений Windows 11. Всегда скачивайте актуальную версию с GitHub." Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <Button Content="Открыть optimize-handheld на GitHub" Style="{StaticResource Flat}" Click="BtnOptimizeGitHub_Click" HorizontalAlignment="Left" Padding="12,6"/>
-                            </StackPanel>
-                        </Border>
-
-                        <TextBlock Text="ПОВЕДЕНИЕ CLAWHUB И МИГРАЦИЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
-                                    <StackPanel>
-                                        <TextBlock Text="Сворачивать в трей при закрытии" FontWeight="SemiBold" FontSize="12.5"/>
-                                        <TextBlock Text="Только если активна подсветка или модуль ввода; иначе полностью выгружается" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <Button Content="Проверить и удалить отдельные утилиты (ClawSleep, ArcSyncSwitch, kbdhaptic)" Style="{StaticResource Flat}" HorizontalAlignment="Left" Padding="12,6"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
+                        <!-- Right column: Hub behavior & Migration -->
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{DynamicResource Str_SecHub}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <CheckBox x:Name="ChkAutostart" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkAutostart_Changed" Unchecked="ChkAutostart_Changed"/>
+                                        <TextBlock Text="{DynamicResource Str_AutostartTitle}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="ChkMinToTray" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkMinToTray_Changed" Unchecked="ChkMinToTray_Changed"/>
+                                        <StackPanel Margin="0,0,8,0">
+                                            <TextBlock Text="{DynamicResource Str_TrayCloseTitle}" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="{DynamicResource Str_TrayCloseSub}" Foreground="{DynamicResource Sub}" FontSize="11"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <TextBlock x:Name="TxtLegacyStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Content="{DynamicResource Str_BtnScanLegacy}" Style="{StaticResource Flat}" Click="BtnScanLegacy_Click" Padding="10,5" Margin="0,0,6,6"/>
+                                        <Button Content="{DynamicResource Str_BtnStopLegacy}" Style="{StaticResource Flat}" Click="BtnStopLegacy_Click" Padding="10,5" Margin="0,0,0,6"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
                 </ScrollViewer>
             </Grid>
         </Grid>

@@ -1,59 +1,345 @@
 using System;
+using System.Diagnostics;
+using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Forms;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Application = System.Windows.Application;
 
 namespace ClawHub
 {
     public partial class App : Application
     {
+        private const string MutexName = "Local\\ClawHub_Singleton";
+        private const string ShowEventName = "Local\\ClawHub_Show";
+        private const string QuitEventName = "Local\\ClawHub_Quit";
+
+        private const int WM_POWERBROADCAST = 0x0218;
+        private const int PBT_POWERSETTINGCHANGE = 0x8013;
+        private static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POWERBROADCAST_SETTING { public Guid PowerSetting; public uint DataLength; public byte Data; }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid PowerSettingGuid, uint Flags);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnregisterPowerSettingNotification(IntPtr Handle);
+
+        private Mutex? _mutex;
+        private EventWaitHandle? _showEvent, _quitEvent;
+        private RegisteredWaitHandle? _showWait, _quitWait;
+        private NotifyIcon? _tray;
+        private ToolStripMenuItem? _miSettings, _miExit;
+        private MainWindow? _win;
+        private FileSystemWatcher? _cfgWatcher;
+        private HwndSource? _powerHwnd;
+        private IntPtr _powerNotify;
+        private long _ignoreWatcherUntilTick;
+        private bool _exiting;
+
+        public HubSettings Config { get; private set; } = null!;
+        public AmbilightEngine? Ambilight { get; private set; }
+        public InputEngine? Input { get; private set; }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
-            Theme.Apply(Resources, false);
 
             if (e.Args.Length >= 2 && e.Args[0] == "--render")
             {
+                Config = new HubSettings();
+                Theme.Apply(Resources, false);
+                Lang.Apply(Resources, Config.Language);
                 RenderAllTabs(e.Args[1]);
                 Shutdown(0);
                 return;
             }
 
-            var win = new MainWindow();
-            MainWindow = win;
-            win.Show();
+            int ai = Array.IndexOf(e.Args, "--set-autostart");
+            if (ai >= 0 && ai + 1 < e.Args.Length)
+            {
+                bool on = e.Args[ai + 1].Equals("on", StringComparison.OrdinalIgnoreCase);
+                var cfg = HubSettings.Load();
+                cfg.Autostart = on;
+                cfg.Save();
+                if (on && Environment.ProcessPath is string exe && !string.IsNullOrEmpty(exe))
+                    LogonTask.Create(exe, "--tray", "ClawHub background utilities");
+                else
+                    LogonTask.Delete();
+                Shutdown(0);
+                return;
+            }
+
+            bool quit = Array.Exists(e.Args, a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase));
+            bool startInTray = Array.Exists(e.Args, a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+
+            _mutex = new Mutex(true, MutexName, out bool createdNew);
+            if (!createdNew)
+            {
+                if (quit)
+                {
+                    try { using var ev = EventWaitHandle.OpenExisting(QuitEventName); ev.Set(); } catch { }
+                    try { _mutex.WaitOne(5000); } catch (AbandonedMutexException) { }
+                }
+                else if (!startInTray)
+                {
+                    try { using var ev = EventWaitHandle.OpenExisting(ShowEventName); ev.Set(); } catch { }
+                }
+                Shutdown(0);
+                return;
+            }
+
+            if (quit)
+            {
+                _mutex.ReleaseMutex();
+                _mutex.Dispose();
+                Shutdown(0);
+                return;
+            }
+
+            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            _quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+            _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) => Dispatcher.BeginInvoke(ShowWindow), null, -1, false);
+            _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitEvent, (_, _) => Dispatcher.BeginInvoke(ExitApp), null, -1, false);
+
+            HubSettings.Saved += () => Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 800);
+            Config = HubSettings.Load();
+            ApplyTheme(Config.ThemeMode);
+            Lang.Apply(Resources, Config.Language);
+
+            Ambilight = new AmbilightEngine(Config.Ambilight.Clone(), run: true);
+            Input = new InputEngine(Config);
+
+            if (startInTray)
+                RunLogonChecks();
+
+            SetupTray();
+            SetupPowerListener();
+            StartConfigWatcher();
+
+            if (!startInTray)
+                ShowWindow();
+        }
+
+        public void ApplyTheme(ThemePreference pref)
+        {
+            bool? forceLight = pref switch
+            {
+                ThemePreference.Light => true,
+                ThemePreference.Dark => false,
+                _ => null
+            };
+            Theme.Apply(Resources, forceLight);
+        }
+
+        public void RefreshLanguage()
+        {
+            Lang.Apply(Resources, Config.Language);
+            if (_miSettings != null) _miSettings.Text = Lang.S("TraySettings");
+            if (_miExit != null) _miExit.Text = Lang.S("TrayExit");
+            _win?.RefreshAllTexts();
+        }
+
+        private void RunLogonChecks()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (Config.VrrCheckOnLogon)
+                    {
+                        var snap = ArcSyncEngine.Query();
+                        var expected = Config.VrrExpectedMode switch
+                        {
+                            "stock" => VrrMode.Stock,
+                            "off" => VrrMode.Off,
+                            _ => VrrMode.Full
+                        };
+                        if (snap.DetectedMode != expected || snap.LfcEnabled != Config.VrrExpectedLfc)
+                            ArcSyncEngine.Apply(expected, Config.VrrExpectedLfc);
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (Config.SleepCheckOnLogon)
+                    {
+                        var sleepCfg = SleepEngine.LoadConfig();
+                        var snap = SleepEngine.Query(sleepCfg);
+                        if (!snap.Live.Matches(sleepCfg.Settings))
+                            SleepEngine.Apply(sleepCfg.Settings);
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private void SetupTray()
+        {
+            Icon? icon = null;
+            try { icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? ""); } catch { }
+            icon ??= SystemIcons.Application;
+
+            var menu = new ContextMenuStrip();
+            _miSettings = new ToolStripMenuItem(Lang.S("TraySettings"), null, (_, _) => ShowWindow());
+            _miExit = new ToolStripMenuItem(Lang.S("TrayExit"), null, (_, _) => ExitApp());
+            menu.Items.Add(_miSettings);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(_miExit);
+
+            _tray = new NotifyIcon
+            {
+                Icon = icon,
+                Text = "ClawHub",
+                Visible = true,
+                ContextMenuStrip = menu
+            };
+            _tray.MouseClick += (_, args) => { if (args.Button == MouseButtons.Left) ShowWindow(); };
+        }
+
+        public void ShowWindow()
+        {
+            if (_win == null)
+            {
+                _win = new MainWindow();
+                MainWindow = _win;
+            }
+            if (!_win.IsVisible) _win.Show();
+            if (_win.WindowState == WindowState.Minimized) _win.WindowState = WindowState.Normal;
+            _win.Topmost = true;
+            _win.Topmost = false;
+            _win.Activate();
+            _win.Focus();
+        }
+
+        public void HandleWindowClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (_exiting) return;
+            if (Config.MinimizeToTray)
+            {
+                e.Cancel = true;
+                _win?.Hide();
+                return;
+            }
+            ExitApp();
+        }
+
+        private void SetupPowerListener()
+        {
+            try
+            {
+                var p = new HwndSourceParameters("ClawHubPower")
+                {
+                    Width = 0,
+                    Height = 0,
+                    WindowStyle = 0
+                };
+                _powerHwnd = new HwndSource(p);
+                _powerHwnd.AddHook(PowerWndProc);
+                Guid g = GUID_CONSOLE_DISPLAY_STATE;
+                _powerNotify = RegisterPowerSettingNotification(_powerHwnd.Handle, ref g, 0);
+            }
+            catch { }
+        }
+
+        private IntPtr PowerWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_POWERBROADCAST && wParam.ToInt32() == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
+            {
+                var ps = Marshal.PtrToStructure<POWERBROADCAST_SETTING>(lParam);
+                if (ps.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && Ambilight != null)
+                    Ambilight.DisplayOff = ps.Data == 0;
+            }
+            return IntPtr.Zero;
+        }
+
+        private void StartConfigWatcher()
+        {
+            try
+            {
+                Directory.CreateDirectory(HubSettings.Dir);
+                _cfgWatcher = new FileSystemWatcher(HubSettings.Dir, "settings.json")
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+                    EnableRaisingEvents = true
+                };
+                void OnChange(object _, FileSystemEventArgs __)
+                {
+                    if (Environment.TickCount64 < Interlocked.Read(ref _ignoreWatcherUntilTick)) return;
+                    Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 400);
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try
+                        {
+                            Config = HubSettings.Load();
+                            if (Ambilight != null) Ambilight.Settings = Config.Ambilight.Clone();
+                            if (Input != null) Input.UpdateSettings(Config);
+                            ApplyTheme(Config.ThemeMode);
+                            RefreshLanguage();
+                            _win?.ReloadFromExternalConfig();
+                        }
+                        catch { }
+                    });
+                }
+                _cfgWatcher.Changed += OnChange;
+                _cfgWatcher.Renamed += OnChange;
+            }
+            catch { }
+        }
+
+        public void ExitApp()
+        {
+            if (_exiting) return;
+            _exiting = true;
+            try { _showWait?.Unregister(null); } catch { }
+            try { _quitWait?.Unregister(null); } catch { }
+            try { _cfgWatcher?.Dispose(); } catch { }
+            if (_powerNotify != IntPtr.Zero) { try { UnregisterPowerSettingNotification(_powerNotify); } catch { } _powerNotify = IntPtr.Zero; }
+            try { _powerHwnd?.Dispose(); } catch { }
+            try { Ambilight?.Dispose(); } catch { }
+            try { Input?.Dispose(); } catch { }
+            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
+            try { _showEvent?.Dispose(); } catch { }
+            try { _quitEvent?.Dispose(); } catch { }
+            try { _mutex?.ReleaseMutex(); } catch { }
+            try { _mutex?.Dispose(); } catch { }
+            Shutdown(0);
         }
 
         private static void RenderAllTabs(string outDir)
         {
             Directory.CreateDirectory(outDir);
-            var win = new MainWindow();
+            var win = new MainWindow(renderOnly: true);
             var root = (FrameworkElement)win.Content;
             win.Content = null;
 
-            var holder = new Border
-            {
-                Child = root,
-                Width = 840,
-                Height = 600
-            };
+            var holder = new Border { Child = root, Width = 860, MaxHeight = 760 };
             holder.SetResourceReference(Border.BackgroundProperty, "Bg");
             holder.SetResourceReference(TextElement.ForegroundProperty, "Fg");
-            holder.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI Variable Text, Segoe UI"));
+            holder.SetValue(TextElement.FontFamilyProperty, new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"));
             holder.SetValue(TextElement.FontSizeProperty, 13.0);
 
             for (int i = 0; i < win.TabCount; i++)
             {
                 win.SelectTab(i);
-                holder.Measure(new Size(840, 600));
-                holder.Arrange(new Rect(0, 0, 840, 600));
+                holder.Measure(new System.Windows.Size(860, 760));
+                holder.UpdateLayout();
+                holder.Measure(new System.Windows.Size(860, 760));
+                double desiredH = Math.Min(760, Math.Ceiling(holder.DesiredSize.Height));
+                holder.Arrange(new Rect(0, 0, 860, desiredH));
                 holder.UpdateLayout();
 
-                int w = (int)Math.Ceiling(840 * 1.5);
-                int h = (int)Math.Ceiling(600 * 1.5);
+                int w = (int)Math.Ceiling(860 * 1.5);
+                int h = (int)Math.Ceiling(desiredH * 1.5);
                 var rtb = new RenderTargetBitmap(w, h, 144, 144, PixelFormats.Pbgra32);
                 rtb.Render(holder);
                 var enc = new JpegBitmapEncoder { QualityLevel = 92 };
