@@ -57,6 +57,7 @@ namespace ClawHub
         [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string? lpszClass, string? lpszWindow);
         [DllImport("user32.dll")] private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int EnumDisplaySettings(string? dev, int mode, ref DEVMODE dm);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ChangeDisplaySettingsEx(string? dev, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr lp);
@@ -312,7 +313,10 @@ namespace ClawHub
             if (h == IntPtr.Zero) return IntPtr.Zero;
             sb.Length = 0;
             GetClassName(h, sb, sb.Capacity);
-            return sb.ToString() == "CabinetWClass" ? h : IntPtr.Zero;
+            string cls = sb.ToString();
+            if (cls == "CabinetWClass" || cls == "Progman") return h;
+            if (cls == "WorkerW" && FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return h;
+            return IntPtr.Zero;
         }
 
         private void RotateLoop()

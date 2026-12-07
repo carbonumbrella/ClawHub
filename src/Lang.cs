@@ -177,7 +177,7 @@ namespace ClawHub
             ["StrMed"] = ("Средний", "Medium"),
             ["StrStrong"] = ("Сильный", "Strong"),
             ["BtnTestPulse"] = ("Тест", "Test"),
-            ["NavTitle"] = ("Навигация в Проводнике геймпадом", "Explorer gamepad navigation"),
+            ["NavTitle"] = ("Навигация в Проводнике и на рабочем столе", "Explorer & Desktop gamepad navigation"),
             ["NavSub"] = ("A: открыть, B: назад, Y: вверх, X: контекстное меню", "A: open, B: back, Y: up, X: context menu"),
 
             ["SecOpt"] = ("ОПТИМИЗАЦИЯ WINDOWS 11", "WINDOWS 11 OPTIMIZATION"),
