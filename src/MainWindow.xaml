@@ -463,7 +463,7 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- Right column: Hub behavior & Migration -->
+                        <!-- Right column: App behavior & Setup wizard -->
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="{DynamicResource Str_SecHub}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
@@ -472,18 +472,14 @@
                                         <CheckBox x:Name="ChkAutostart" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkAutostart_Changed" Unchecked="ChkAutostart_Changed"/>
                                         <TextBlock Text="{DynamicResource Str_AutostartTitle}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,10">
+                                    <DockPanel Margin="0,0,0,12">
                                         <CheckBox x:Name="ChkMinToTray" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Checked="ChkMinToTray_Changed" Unchecked="ChkMinToTray_Changed"/>
                                         <StackPanel Margin="0,0,8,0">
                                             <TextBlock Text="{DynamicResource Str_TrayCloseTitle}" FontWeight="SemiBold" FontSize="12.5"/>
-                                            <TextBlock Text="{DynamicResource Str_TrayCloseSub}" Foreground="{DynamicResource Sub}" FontSize="11"/>
+                                            <TextBlock Text="{DynamicResource Str_TrayCloseSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <TextBlock x:Name="TxtLegacyStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <WrapPanel Orientation="Horizontal">
-                                        <Button Content="{DynamicResource Str_BtnScanLegacy}" Style="{StaticResource Flat}" Click="BtnScanLegacy_Click" Padding="10,5" Margin="0,0,6,6"/>
-                                        <Button Content="{DynamicResource Str_BtnStopLegacy}" Style="{StaticResource Flat}" Click="BtnStopLegacy_Click" Padding="10,5" Margin="0,0,0,6"/>
-                                    </WrapPanel>
+                                    <Button x:Name="BtnSetupWizard" Content="{DynamicResource Str_BtnSetupWizard}" Style="{StaticResource Flat}" IsEnabled="False" HorizontalAlignment="Left" Padding="14,6"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

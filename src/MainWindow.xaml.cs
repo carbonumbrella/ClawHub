@@ -53,7 +53,6 @@ namespace ClawHub
             {
                 RefreshDisplayStatus();
                 RefreshSleepStatus();
-                RefreshLegacyStatus();
             }
         }
 
@@ -137,7 +136,6 @@ namespace ClawHub
                 RefreshRotateStatus();
                 RefreshDisplayStatus();
                 RefreshSleepStatus();
-                RefreshLegacyStatus();
             }
         }
 
@@ -231,8 +229,8 @@ namespace ClawHub
             }
 
             TxtResStatus.Text = DisplayEngine.IsCustomResolutionInstalled()
-                ? (Lang.IsRu ? "EDID_OVERRIDE: 1600x1000 и 1536x960 установлены" : "EDID_OVERRIDE: 1600x1000 & 1536x960 installed")
-                : (Lang.IsRu ? "EDID_OVERRIDE: не установлено (штатные разрешения)" : "EDID_OVERRIDE: not installed (stock modes)");
+                ? (Lang.IsRu ? "1600x1000 и 1536x960 установлены" : "1600x1000 & 1536x960 installed")
+                : (Lang.IsRu ? "Не установлены (только штатные разрешения)" : "Not installed (stock modes only)");
             RefreshRotateStatus();
         }
 
@@ -241,10 +239,10 @@ namespace ClawHub
             bool prov = InputEngine.IsAutoRotateProvisioned();
             bool unl = InputEngine.IsRotationUnlocked();
             TxtRotateStatus.Text = !prov
-                ? (Lang.IsRu ? "Требуется включение датчика автоповорота в реестре (SlateEnable)" : "Windows auto-rotate registry flags not provisioned")
+                ? (Lang.IsRu ? "Датчик поворота не включён в системе" : "Orientation sensor is not enabled in Windows")
                 : unl
-                    ? (Lang.IsRu ? "Системный замок: разблокирован (поворот активен)" : "System lock: unlocked")
-                    : (Lang.IsRu ? "Системный замок: заблокирован в быстрых настройках Windows" : "System lock: locked in Windows Quick Settings");
+                    ? (Lang.IsRu ? "Поворот активен (системный замок снят)" : "Active (Windows rotation lock is off)")
+                    : (Lang.IsRu ? "Заблокировано в быстрых настройках Windows" : "Locked in Windows Quick Settings");
         }
 
         private void BtnVrrApply_Click(object sender, RoutedEventArgs e)
@@ -317,8 +315,8 @@ namespace ClawHub
                     double pct = snap.LastSleep.SleepSec > 0 ? snap.LastSleep.HwDripsSec * 100.0 / snap.LastSleep.SleepSec : 0;
                     string src = snap.LastSleep.UnwantedWakes24h.Count > 0 ? snap.LastSleep.UnwantedWakes24h[0].Source : "-";
                     TxtLastSleep.Text = Lang.IsRu
-                        ? $"Последний сон: {snap.LastSleep.SleepSec / 60:F0} мин | HwDrips {pct:F1}% | переходов SoC: {snap.LastSleep.DripsTransitions} | источник: {src}"
-                        : $"Last sleep: {snap.LastSleep.SleepSec / 60:F0} min | HwDrips {pct:F1}% | SoC transitions: {snap.LastSleep.DripsTransitions} | source: {src}";
+                        ? $"Последний сон: {snap.LastSleep.SleepSec / 60:F0} мин | глубокий сон {pct:F0}% | источник пробуждения: {src}"
+                        : $"Last sleep: {snap.LastSleep.SleepSec / 60:F0} min | deep sleep {pct:F0}% | wake source: {src}";
                     if (snap.LastSleep.UnwantedWakes24h.Count > 0)
                     {
                         var lines = snap.LastSleep.UnwantedWakes24h.Take(3)
@@ -339,7 +337,7 @@ namespace ClawHub
 
                 var visibleWake = _wakeItems.Where(w => !w.Ignored).ToList();
                 TxtWakeSources.Text = visibleWake.Count == 0
-                    ? (Lang.IsRu ? "Активных источников пробуждения (wake_armed / WakeToRun) не найдено." : "No active wake sources found.")
+                    ? (Lang.IsRu ? "Активных источников пробуждения не найдено." : "No active wake sources found.")
                     : string.Join(", ", visibleWake.Select(w => w.DisplayName));
             }
             catch { }
@@ -560,9 +558,9 @@ namespace ClawHub
                 EngineStatus.PausedScreenOff => Lang.IsRu ? "Пауза: экран погашен" : "Paused: screen off",
                 EngineStatus.OffOnBattery => Lang.IsRu ? "Выключена (питание от батареи)" : "Off (on battery)",
                 EngineStatus.EcoOnBattery => Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)",
-                EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание захвата экрана DXGI..." : "Waiting for DXGI capture...",
-                EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw HID не найден" : "MSI Claw HID controller not found",
-                _ => Lang.IsRu ? "Работает: захват DXGI + HID 0x0F" : "Running: DXGI capture + HID 0x0F"
+                EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание изображения с экрана..." : "Waiting for screen image...",
+                EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw не найден" : "MSI Claw controller not found",
+                _ => Lang.IsRu ? "Работает" : "Running"
             };
         }
 
@@ -615,39 +613,6 @@ namespace ClawHub
             if (_loading || _renderOnly) return;
             Cfg.MinimizeToTray = ChkMinToTray.IsChecked == true;
             Cfg.Save();
-        }
-
-        private void RefreshLegacyStatus()
-        {
-            var list = MigrationEngine.Scan();
-            if (list.Count == 0)
-            {
-                TxtLegacyStatus.Text = Lang.IsRu
-                    ? "Отдельные утилиты не обнаружены."
-                    : "No standalone utilities detected.";
-                return;
-            }
-            TxtLegacyStatus.Text = string.Join("\n", list.Select(a =>
-            {
-                var parts = new List<string>
-                {
-                    a.ProcessRunning ? (Lang.IsRu ? "запущен" : "running") : (Lang.IsRu ? "остановлен" : "stopped")
-                };
-                if (a.TaskExists) parts.Add(Lang.IsRu ? "автозапуск" : "task");
-                if (a.Installed) parts.Add(Lang.IsRu ? "установлен" : "installed");
-                return $"{a.Name}: {string.Join(", ", parts)}";
-            }));
-        }
-
-        private void BtnScanLegacy_Click(object sender, RoutedEventArgs e) => RefreshLegacyStatus();
-
-        private void BtnStopLegacy_Click(object sender, RoutedEventArgs e)
-        {
-            int n = MigrationEngine.StopAndDisableTasks();
-            RefreshLegacyStatus();
-            MessageBox.Show(
-                Lang.IsRu ? $"Выполнено действий: {n}" : $"Actions completed: {n}",
-                "ClawHub", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         private static void ShowResult((bool Ok, string Message) res)
