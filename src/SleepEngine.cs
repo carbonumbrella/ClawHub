@@ -96,10 +96,12 @@ namespace ClawHub
     static class SleepEngine
     {
         const string SubSleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
+        const string SubVideo = "7516b95f-f776-4464-8c53-06167f40cc99";
         const string SubNone = "fea3413e-7e05-4911-9a71-700331f1c294";
         const string SubButtons = "4f971e89-eebd-4455-a8de-9e59040e7347";
 
         const string GuidStandbyIdle = "29f6c1db-86da-48c5-9fdb-f2b67b1f44da";
+        const string GuidVideoIdle = "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e";
         const string GuidHibernateIdle = "9d7815a6-7ee4-497e-8888-515a05f02364";
         const string GuidRtcWake = "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d";
         const string GuidHybridSleep = "94ac6d29-73ce-41a6-809f-6363ba21b47e";
@@ -297,6 +299,8 @@ namespace ClawHub
                 {
                     $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.AcSleepSec}",
                     $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.DcSleepSec}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.AcSleepSec}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.DcSleepSec}",
                     $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.AcHibSec}",
                     $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.DcHibSec}",
                     $"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}",
@@ -595,11 +599,14 @@ namespace ClawHub
             sb.AppendLine("# Run as Administrator if disabling wake-armed devices or scheduled tasks.");
             sb.AppendLine();
             sb.AppendLine($"$subSleep = '{SubSleep}'");
+            sb.AppendLine($"$subVideo = '{SubVideo}'");
             sb.AppendLine($"$subNone = '{SubNone}'");
             sb.AppendLine($"$subButtons = '{SubButtons}'");
             sb.AppendLine();
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidStandbyIdle} {s.AcSleepSec}");
             sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidStandbyIdle} {s.DcSleepSec}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subVideo {GuidVideoIdle} {s.AcSleepSec}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subVideo {GuidVideoIdle} {s.DcSleepSec}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.AcHibSec}");
             sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.DcHibSec}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.ButtonAction}");
