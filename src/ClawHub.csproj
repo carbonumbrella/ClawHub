@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ClawHub</AssemblyName>
+    <RootNamespace>ClawHub</RootNamespace>
+    <Version>0.1.0</Version>
+    <AssemblyTitle>ClawHub</AssemblyTitle>
+    <Description>Unified utility hub for MSI Claw handhelds on Windows 11</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Management" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\edid_custom.bin" />
+    <EmbeddedResource Include="Assets\PN8007QB1_2_cal.icm" />
+  </ItemGroup>
+</Project>

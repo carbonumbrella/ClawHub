@@ -1,0 +1,407 @@
+<Window x:Class="ClawHub.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ClawHub" Width="840" Height="600" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True" UseLayoutRounding="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="{DynamicResource Fg}">
+    <Window.Resources>
+        <Style x:Key="NavTab" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource Sub}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="8,8,0,0"
+                                BorderBrush="Transparent" BorderThickness="0,0,0,2.5" Padding="14,8" Margin="0,0,2,0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Ghost}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Card}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="6"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="{DynamicResource Border}" CornerRadius="3"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Style="{StaticResource Frame}">
+        <Grid Margin="20,14,20,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Title bar -->
+            <Grid Grid.Row="0" MouseLeftButtonDown="TitleBar_MouseDown" Background="Transparent" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="ClawHub" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock Text="v0.1.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Тема" Style="{StaticResource Flat}" Click="BtnTheme_Click" Margin="0,0,6,0" Padding="10,5"/>
+                    <Button Content="EN / RU" Style="{StaticResource Flat}" Click="BtnLang_Click" Margin="0,0,8,0" Padding="10,5"/>
+                    <Button Style="{StaticResource Close}" Click="CloseBtn_Click" ToolTip="Закрыть"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Tab Navigation -->
+            <Border Grid.Row="1" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Margin="0,0,0,12">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="NavTab0" Content="Экран и VRR" GroupName="nav" Style="{StaticResource NavTab}" IsChecked="True" Tag="0" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab1" Content="Сон и питание" GroupName="nav" Style="{StaticResource NavTab}" Tag="1" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab2" Content="Подсветка" GroupName="nav" Style="{StaticResource NavTab}" Tag="2" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab3" Content="Ввод и экран" GroupName="nav" Style="{StaticResource NavTab}" Tag="3" Checked="NavTab_Checked"/>
+                    <RadioButton x:Name="NavTab4" Content="Дополнительно" GroupName="nav" Style="{StaticResource NavTab}" Tag="4" Checked="NavTab_Checked"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Content Panels -->
+            <Grid Grid.Row="2">
+                <!-- Tab 0: Экран и VRR -->
+                <ScrollViewer x:Name="Panel0" Visibility="Visible" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="INTEL ARC SYNC (VRR) И LFC" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtVrrStatus" Text="Чтение состояния Arc Sync..." Foreground="{DynamicResource Fg}" FontSize="12.5" Margin="0,0,0,6"/>
+                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                    <UniformGrid Rows="1">
+                                        <RadioButton x:Name="Vrr48" Content="48..120 Гц (EXCELLENT)" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                        <RadioButton x:Name="Vrr60" Content="60..120 Гц (Заводской)" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                        <RadioButton x:Name="VrrOff" Content="VRR Выкл" GroupName="vrr" Style="{StaticResource Seg}"/>
+                                    </UniformGrid>
+                                </Border>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <StackPanel>
+                                        <TextBlock Text="LFC (Low Framerate Compensation)" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="Сглаживание при падении FPS ниже нижней границы VRR" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Применить VRR и LFC" Style="{StaticResource Flat}" Click="BtnVrrApply_Click" Margin="0,0,8,0" Padding="12,6"/>
+                                    <Button Content="Откат: Заводской (60..120 Гц)" Style="{StaticResource Flat}" Click="BtnVrrDefault_Click" Padding="12,6"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="РАЗРЕШЕНИЯ 16:10 (1600X1000 И 1536X960)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtResStatus" Text="Статус EDID_OVERRIDE: проверка..." Foreground="{DynamicResource Fg}" FontSize="12.5" Margin="0,0,0,3"/>
+                                <TextBlock Text="Добавляет 1600x1000 (1.20x) и 1536x960 (1.25x) без потери VRR и перезапускает видеодрайвер." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Установить (UAC)" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0" Padding="12,6"/>
+                                    <Button Content="Откат: Удалить из реестра (UAC)" Style="{StaticResource Flat}" Click="BtnResRemove_Click" Padding="12,6"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="ЦВЕТОВОЙ ПРОФИЛЬ 6500K (D65)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <DockPanel>
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                    <Button Content="Установить 6500K" Style="{StaticResource Flat}" Click="BtnColorApply_Click" Margin="0,0,6,0" Padding="12,6"/>
+                                    <Button Content="Откат: Удалить" Style="{StaticResource Flat}" Click="BtnColorRestore_Click" Padding="12,6"/>
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Калиброванный .icm профиль экрана" FontWeight="SemiBold" FontSize="12.5"/>
+                                    <TextBlock Text="Точка белого 6500K вместо заводских ~7850K" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 1: Сон и питание -->
+                <ScrollViewer x:Name="Panel1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left column -->
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="ПРОФИЛЬ СНА" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,6">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton x:Name="ProfPortable" Content="Портатив" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepPortable_Click"/>
+                                            <RadioButton x:Name="ProfHibernate" Content="Гиберн." GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepHibernate_Click"/>
+                                            <RadioButton x:Name="ProfAlways" Content="Сон везде" GroupName="sleepProf" Style="{StaticResource Seg}" Click="BtnSleepAlways_Click"/>
+                                            <RadioButton x:Name="ProfCustom" Content="Свой" GroupName="sleepProf" Style="{StaticResource Seg}" IsEnabled="False"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <TextBlock x:Name="TxtSleepStatus" Text="Загрузка состояния..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="ТАЙМЕРЫ ПРОСТОЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton Content="От батареи" GroupName="pwrSrc" Style="{StaticResource Seg}" IsChecked="True"/>
+                                            <RadioButton Content="От сети" GroupName="pwrSrc" Style="{StaticResource Seg}"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <TextBlock Text="Сон при простое" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton Content="Выкл" GroupName="slpT" Style="{StaticResource Seg}"/>
+                                            <RadioButton Content="5 м" GroupName="slpT" Style="{StaticResource Seg}"/>
+                                            <RadioButton Content="10 м" GroupName="slpT" Style="{StaticResource Seg}" IsChecked="True"/>
+                                            <RadioButton Content="30 м" GroupName="slpT" Style="{StaticResource Seg}"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <TextBlock Text="Гибернация после сна" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,3"/>
+                                    <Border Style="{StaticResource SegBox}">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton Content="Выкл" GroupName="hibT" Style="{StaticResource Seg}"/>
+                                            <RadioButton Content="30 м" GroupName="hibT" Style="{StaticResource Seg}"/>
+                                            <RadioButton Content="1 ч" GroupName="hibT" Style="{StaticResource Seg}"/>
+                                            <RadioButton Content="3 ч" GroupName="hibT" Style="{StaticResource Seg}" IsChecked="True"/>
+                                        </UniformGrid>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="ЖУРНАЛ ПРОБУЖДЕНИЙ (KERNEL-POWER 507)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                                <TextBlock x:Name="TxtLastSleep" Text="Нет данных о последнем сне." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Right column -->
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="КНОПКА ПИТАНИЯ И ЗАЩИТА" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1">
+                                            <RadioButton Content="Кнопка: Сон" GroupName="btnAct" Style="{StaticResource Seg}" IsChecked="True"/>
+                                            <RadioButton Content="Кнопка: Гибернация" GroupName="btnAct" Style="{StaticResource Seg}"/>
+                                        </UniformGrid>
+                                    </Border>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Сеть во сне (Modern Standby)" FontSize="12" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Таймеры пробуждения (RTC)" FontSize="12" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                        <TextBlock Text="Проверка при входе в Windows (--check)" FontSize="12" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="ИСТОЧНИКИ ПРОБУЖДЕНИЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="Устройства wake_armed и задачи WakeToRun не обнаружены." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Отключить (UAC)" Style="{StaticResource Flat}" Padding="10,5" Margin="0,0,6,0"/>
+                                        <Button Content="Скрыть" Style="{StaticResource Flat}" Padding="10,5" Margin="0,0,6,0"/>
+                                        <Button Content="Вернуть скрытые" Style="{StaticResource Flat}" Padding="10,5"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Экспорт .ps1" Style="{StaticResource Flat}" Padding="12,6" Margin="0,0,8,0"/>
+                                <Button Content="Откат: Сброс Windows" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" Padding="12,6"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Tab 2: Подсветка -->
+                <ScrollViewer x:Name="Panel2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="СОСТОЯНИЕ И РЕЖИМ (CLAWAMBILIGHT)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <CheckBox x:Name="ChkAmbilightOn" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Включить динамическую подсветку" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock Text="Захват экрана через DXGI Desktop Duplication и запись HID 0x0F в RAM контроллера" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock Text="Режим цветопередачи" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                <Border Style="{StaticResource SegBox}">
+                                    <UniformGrid Rows="1">
+                                        <RadioButton Content="Мягкий" GroupName="ambMode" Style="{StaticResource Seg}" IsChecked="True"/>
+                                        <RadioButton Content="Яркий" GroupName="ambMode" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="Кнопки ABXY" GroupName="ambMode" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="Как Joy-Con" GroupName="ambMode" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="Свой цвет" GroupName="ambMode" Style="{StaticResource Seg}"/>
+                                    </UniformGrid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="ЯРКОСТЬ И ЭНЕРГОСБЕРЕЖЕНИЕ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Уровень яркости" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
+                                    <UniformGrid Rows="1">
+                                        <RadioButton Content="25%" GroupName="ambBri" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="50%" GroupName="ambBri" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="75%" GroupName="ambBri" Style="{StaticResource Seg}" IsChecked="True"/>
+                                        <RadioButton Content="100%" GroupName="ambBri" Style="{StaticResource Seg}"/>
+                                    </UniformGrid>
+                                </Border>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Эко-опрос от батареи" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="Снижает частоту обновления подсветки при работе от аккумулятора" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel>
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Запускать подсветку автоматически при входе" FontSize="12.5" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Применить" Style="{StaticResource Flat}" Click="BtnAmbilightStart_Click" Margin="0,0,8,0" Padding="12,6"/>
+                            <Button Content="Откат: Выключить и вернуть штатную подсветку" Style="{StaticResource Flat}" Click="BtnAmbilightStop_Click" Padding="12,6"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 3: Ввод и экран -->
+                <ScrollViewer x:Name="Panel3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="ВИБРООТКЛИК И НАВИГАЦИЯ (KBDHAPTIC)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Виброотклик экранной клавиатуры (XInput)" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="Тактильный импульс при нажатиях через IFrameworkInputPane" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock Text="Сила импульса" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
+                                    <UniformGrid Rows="1">
+                                        <RadioButton Content="Мягкий" GroupName="hapStr" Style="{StaticResource Seg}"/>
+                                        <RadioButton Content="Средний" GroupName="hapStr" Style="{StaticResource Seg}" IsChecked="True"/>
+                                        <RadioButton Content="Сильный" GroupName="hapStr" Style="{StaticResource Seg}"/>
+                                    </UniformGrid>
+                                </Border>
+                                <DockPanel>
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Навигация в Проводнике геймпадом" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="A: открыть, B: назад, Y: вверх, X: контекстное меню" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="АВТОПОВОРОТ ЭКРАНА (WINRT)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Автоповорот экрана (SimpleOrientationSensor)" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="Синхронизируется с системным замком поворота Windows 11" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel>
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Запускать модуль ввода при входе в систему" FontSize="12.5" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Применить и запустить" Style="{StaticResource Flat}" Click="BtnInputEnable_Click" Margin="0,0,8,0" Padding="12,6"/>
+                            <Button Content="Откат: Отключить все перехваты" Style="{StaticResource Flat}" Click="BtnInputDisable_Click" Padding="12,6"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 4: Дополнительно -->
+                <ScrollViewer x:Name="Panel4" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="ОПТИМИЗАЦИЯ WINDOWS 11 (OPTIMIZE-HANDHELD)" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Скрипт очистки ОС рекомендуется прогонять после крупных обновлений Windows 11. Всегда скачивайте актуальную версию с GitHub." Foreground="{DynamicResource Sub}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <Button Content="Открыть optimize-handheld на GitHub" Style="{StaticResource Flat}" Click="BtnOptimizeGitHub_Click" HorizontalAlignment="Left" Padding="12,6"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="ПОВЕДЕНИЕ CLAWHUB И МИГРАЦИЯ" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" IsChecked="True"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Сворачивать в трей при закрытии" FontWeight="SemiBold" FontSize="12.5"/>
+                                        <TextBlock Text="Только если активна подсветка или модуль ввода; иначе полностью выгружается" Foreground="{DynamicResource Sub}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Button Content="Проверить и удалить отдельные утилиты (ClawSleep, ArcSyncSwitch, kbdhaptic)" Style="{StaticResource Flat}" HorizontalAlignment="Left" Padding="12,6"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

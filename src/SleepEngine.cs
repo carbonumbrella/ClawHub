@@ -1,0 +1,696 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace ClawHub
+{
+    public enum SleepProfile
+    {
+        Portable,
+        HibernateOnly,
+        SleepEverywhere,
+        Custom
+    }
+
+    public sealed class SleepSettings
+    {
+        public int AcSleepSec { get; set; }
+        public int DcSleepSec { get; set; } = 600;
+        public int AcHibSec { get; set; }
+        public int DcHibSec { get; set; } = 10800;
+        public int ButtonAction { get; set; } = 1; // 1 = Sleep, 2 = Hibernate
+        public int Connectivity { get; set; } // 0 = Off, 1 = On, 2 = Windows
+        public int RtcWake { get; set; } // 0 = Off, 1 = On, 2 = Important
+        public int HybridSleep { get; set; } // 0 = Off, 1 = On
+
+        public SleepSettings Clone() => (SleepSettings)MemberwiseClone();
+
+        public bool Matches(SleepSettings other) =>
+            AcSleepSec == other.AcSleepSec &&
+            DcSleepSec == other.DcSleepSec &&
+            AcHibSec == other.AcHibSec &&
+            DcHibSec == other.DcHibSec &&
+            ButtonAction == other.ButtonAction &&
+            Connectivity == other.Connectivity &&
+            RtcWake == other.RtcWake &&
+            HybridSleep == other.HybridSleep;
+    }
+
+    public sealed class AppConfig
+    {
+        public string Language { get; set; } = "auto";
+        public SleepSettings Settings { get; set; } = SleepEngine.Preset(SleepProfile.Portable);
+        public List<string> IgnoredWakeSources { get; set; } = new List<string>();
+    }
+
+    public sealed class WakeSourceItem
+    {
+        public string Kind { get; set; } = ""; // "device" or "task"
+        public string Id { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public bool Ignored { get; set; }
+    }
+
+    public sealed class WakeEventRecord
+    {
+        public DateTime Timestamp { get; set; }
+        public string Kind { get; set; } = ""; // "timer" or "device"
+        public string Source { get; set; } = "";
+    }
+
+    public sealed class SleepTelemetry
+    {
+        public bool Available { get; set; }
+        public DateTime Timestamp { get; set; }
+        public double SleepSec { get; set; }
+        public double HwDripsSec { get; set; }
+        public double ActiveSec { get; set; }
+        public double FirstDripsSec { get; set; }
+        public int DripsTransitions { get; set; }
+        public bool Disconnected { get; set; }
+        public List<WakeEventRecord> UnwantedWakes24h { get; set; } = new List<WakeEventRecord>();
+    }
+
+    public sealed class SystemSnapshot
+    {
+        public bool Ok { get; set; }
+        public string? Error { get; set; }
+        public bool IsAcOnline { get; set; }
+        public int BatteryPercent { get; set; }
+        public SleepSettings Live { get; set; } = new SleepSettings();
+        public SleepProfile DetectedProfile { get; set; } = SleepProfile.Custom;
+        public List<WakeSourceItem> WakeSources { get; set; } = new List<WakeSourceItem>();
+        public SleepTelemetry LastSleep { get; set; } = new SleepTelemetry();
+    }
+
+    static class SleepEngine
+    {
+        const string SubSleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
+        const string SubNone = "fea3413e-7e05-4911-9a71-700331f1c294";
+        const string SubButtons = "4f971e89-eebd-4455-a8de-9e59040e7347";
+
+        const string GuidStandbyIdle = "29f6c1db-86da-48c5-9fdb-f2b67b1f44da";
+        const string GuidHibernateIdle = "9d7815a6-7ee4-497e-8888-515a05f02364";
+        const string GuidRtcWake = "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d";
+        const string GuidHybridSleep = "94ac6d29-73ce-41a6-809f-6363ba21b47e";
+        const string GuidConnectivity = "f15576e8-98b7-4186-b944-eafa664402d9";
+        const string GuidPowerButton = "7648efa3-dd9c-4e3e-b566-50f929386280";
+
+        static readonly string ConfigDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClawSleep");
+        static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+        static readonly string LogPath = Path.Combine(ConfigDir, "clawsleep.log");
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SystemPowerStatus
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+        public static SleepSettings Preset(SleepProfile profile) => profile switch
+        {
+            SleepProfile.Portable => new SleepSettings
+            {
+                AcSleepSec = 0, DcSleepSec = 600,
+                AcHibSec = 0, DcHibSec = 10800,
+                ButtonAction = 1, Connectivity = 0, RtcWake = 0, HybridSleep = 0
+            },
+            SleepProfile.HibernateOnly => new SleepSettings
+            {
+                AcSleepSec = 0, DcSleepSec = 0,
+                AcHibSec = 0, DcHibSec = 600,
+                ButtonAction = 2, Connectivity = 0, RtcWake = 0, HybridSleep = 0
+            },
+            SleepProfile.SleepEverywhere => new SleepSettings
+            {
+                AcSleepSec = 600, DcSleepSec = 600,
+                AcHibSec = 1800, DcHibSec = 1800,
+                ButtonAction = 1, Connectivity = 0, RtcWake = 0, HybridSleep = 0
+            },
+            _ => Preset(SleepProfile.Portable)
+        };
+
+        public static SleepProfile DetectProfile(SleepSettings s)
+        {
+            if (s.Matches(Preset(SleepProfile.Portable))) return SleepProfile.Portable;
+            if (s.Matches(Preset(SleepProfile.HibernateOnly))) return SleepProfile.HibernateOnly;
+            if (s.Matches(Preset(SleepProfile.SleepEverywhere))) return SleepProfile.SleepEverywhere;
+            return SleepProfile.Custom;
+        }
+
+        public static AppConfig LoadConfig()
+        {
+            try
+            {
+                if (!File.Exists(ConfigPath)) return new AppConfig();
+                using var ms = new MemoryStream(File.ReadAllBytes(ConfigPath));
+                var ser = new DataContractJsonSerializer(typeof(AppConfig));
+                var cfg = ser.ReadObject(ms) as AppConfig;
+                if (cfg == null) return new AppConfig();
+                cfg.Language = Lang.Normalize(cfg.Language);
+                cfg.Settings ??= Preset(SleepProfile.Portable);
+                cfg.IgnoredWakeSources ??= new List<string>();
+                return cfg;
+            }
+            catch
+            {
+                return new AppConfig();
+            }
+        }
+
+        public static void SaveConfig(AppConfig cfg)
+        {
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                using var ms = new MemoryStream();
+                var ser = new DataContractJsonSerializer(typeof(AppConfig));
+                ser.WriteObject(ms, cfg);
+                File.WriteAllBytes(ConfigPath, ms.ToArray());
+            }
+            catch { }
+        }
+
+        public static void Log(string msg)
+        {
+            try
+            {
+                Directory.CreateDirectory(ConfigDir);
+                File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} | {msg}{Environment.NewLine}", Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static SystemSnapshot Query(AppConfig? cfg = null)
+        {
+            cfg ??= LoadConfig();
+            var snap = new SystemSnapshot();
+
+            if (GetSystemPowerStatus(out var pwr))
+            {
+                snap.IsAcOnline = pwr.ACLineStatus == 1;
+                snap.BatteryPercent = pwr.BatteryLifePercent <= 100 ? pwr.BatteryLifePercent : -1;
+            }
+
+            try
+            {
+                var sleepText = RunPowerCfg($"/qh SCHEME_CURRENT {SubSleep}");
+                var noneText = RunPowerCfg($"/qh SCHEME_CURRENT {SubNone}");
+                var btnText = RunPowerCfg($"/qh SCHEME_CURRENT {SubButtons}");
+
+                var live = new SleepSettings();
+                ReadAcDc(sleepText, GuidStandbyIdle, out int acS, out int dcS);
+                ReadAcDc(sleepText, GuidHibernateIdle, out int acH, out int dcH);
+                ReadAcDc(sleepText, GuidRtcWake, out int acR, out _);
+                ReadAcDc(sleepText, GuidHybridSleep, out int acHyb, out _);
+                ReadAcDc(noneText, GuidConnectivity, out int acC, out int dcC);
+                ReadAcDc(btnText, GuidPowerButton, out int acB, out _);
+
+                live.AcSleepSec = acS;
+                live.DcSleepSec = dcS;
+                live.AcHibSec = acH;
+                live.DcHibSec = dcH;
+                live.RtcWake = acR;
+                live.HybridSleep = acHyb;
+                live.Connectivity = acC == dcC ? acC : Math.Max(acC, dcC);
+                live.ButtonAction = acB == 2 ? 2 : 1;
+
+                snap.Live = live;
+                snap.DetectedProfile = DetectProfile(live);
+                snap.Ok = true;
+            }
+            catch (Exception ex)
+            {
+                snap.Ok = false;
+                snap.Error = ex.Message;
+            }
+
+            snap.WakeSources = QueryWakeSources(cfg);
+            snap.LastSleep = QueryLastSleepTelemetry();
+            return snap;
+        }
+
+        public static bool IsHibernateEnabled()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power");
+                var val = key?.GetValue("HibernateEnabled");
+                return val != null && Convert.ToInt32(val) == 1;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static (bool Ok, string? Error) EnableHibernateElevated()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("powercfg.exe", "/hibernate on")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using var p = Process.Start(psi);
+                if (p == null) return (false, "Failed to start elevated powercfg");
+                p.WaitForExit(15000);
+                return p.ExitCode == 0 ? (true, null) : (false, $"powercfg /hibernate on exited {p.ExitCode}");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        public static (bool Ok, string? Error) Apply(SleepSettings s)
+        {
+            try
+            {
+                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2) && !IsHibernateEnabled())
+                {
+                    var (hibOk, hibErr) = EnableHibernateElevated();
+                    if (!hibOk) return (false, hibErr);
+                }
+
+                var cmds = new[]
+                {
+                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.AcSleepSec}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.DcSleepSec}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.AcHibSec}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.DcHibSec}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}",
+                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}",
+                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}",
+                    "/setactive SCHEME_CURRENT"
+                };
+
+                foreach (var args in cmds)
+                {
+                    var (code, output) = RunExe("powercfg.exe", args);
+                    if (code != 0)
+                        return (false, $"powercfg {args} exited {code}: {output.Trim()}");
+                }
+                return (true, null);
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+        }
+
+        public static List<WakeSourceItem> QueryWakeSources(AppConfig cfg)
+        {
+            var list = new List<WakeSourceItem>();
+            var ignored = new HashSet<string>(cfg.IgnoredWakeSources, StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                var armed = RunPowerCfg("/devicequery wake_armed");
+                var programmable = new HashSet<string>(
+                    SplitLines(RunPowerCfg("/devicequery wake_programmable")),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var dev in SplitLines(armed))
+                {
+                    if (programmable.Count > 0 && !programmable.Contains(dev)) continue;
+                    if (dev.Equals("NONE", StringComparison.OrdinalIgnoreCase)) continue;
+                    string id = "device:" + dev;
+                    list.Add(new WakeSourceItem
+                    {
+                        Kind = "device",
+                        Id = id,
+                        DisplayName = dev,
+                        Ignored = ignored.Contains(id)
+                    });
+                }
+            }
+            catch { }
+
+            try
+            {
+                var t = Type.GetTypeFromProgID("Schedule.Service");
+                if (t != null)
+                {
+                    dynamic? svc = Activator.CreateInstance(t);
+                    if (svc != null)
+                    {
+                        svc.Connect();
+                        var root = svc.GetFolder("\\");
+                        ScanTaskFolder(root, list, ignored);
+                    }
+                }
+            }
+            catch { }
+
+            return list;
+        }
+
+        static void ScanTaskFolder(dynamic folder, List<WakeSourceItem> list, HashSet<string> ignored)
+        {
+            try
+            {
+                dynamic tasks = folder.GetTasks(0);
+                foreach (dynamic task in tasks)
+                {
+                    try
+                    {
+                        if (!task.Enabled) continue;
+                        if (task.Definition?.Settings?.WakeToRun == true)
+                        {
+                            string path = (string)task.Path;
+                            string id = "task:" + path;
+                            list.Add(new WakeSourceItem
+                            {
+                                Kind = "task",
+                                Id = id,
+                                DisplayName = path,
+                                Ignored = ignored.Contains(id)
+                            });
+                        }
+                    }
+                    catch { }
+                }
+
+                dynamic subs = folder.GetFolders(0);
+                foreach (dynamic sub in subs)
+                    ScanTaskFolder(sub, list, ignored);
+            }
+            catch { }
+        }
+
+        public static (bool Ok, string? Error) DisableWakeSourcesElevated(IEnumerable<WakeSourceItem> items)
+        {
+            var targets = items.ToList();
+            if (targets.Count == 0) return (true, null);
+
+            var sb = new StringBuilder();
+            foreach (var item in targets)
+            {
+                string esc = item.DisplayName.Replace("'", "''");
+                if (item.Kind == "device")
+                {
+                    sb.AppendLine($"& powercfg.exe /devicedisablewake '{esc}'");
+                }
+                else if (item.Kind == "task")
+                {
+                    int idx = item.DisplayName.LastIndexOf('\\');
+                    string taskPath = idx >= 0 ? item.DisplayName.Substring(0, idx + 1) : "\\";
+                    string taskName = idx >= 0 ? item.DisplayName.Substring(idx + 1) : item.DisplayName;
+                    string ep = taskPath.Replace("'", "''");
+                    string en = taskName.Replace("'", "''");
+                    sb.AppendLine($"$t = Get-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue");
+                    sb.AppendLine("if ($t) { $t.Settings.WakeToRun = $false; Set-ScheduledTask -InputObject $t | Out-Null }");
+                }
+            }
+
+            string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-DisableWake-{Guid.NewGuid():N}.ps1");
+            try
+            {
+                File.WriteAllText(tempPs1, sb.ToString(), new UTF8Encoding(true));
+                var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{tempPs1}\"")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using var p = Process.Start(psi);
+                if (p == null) return (false, "Failed to start elevated PowerShell");
+                p.WaitForExit(30000);
+                return p.ExitCode == 0 ? (true, null) : (false, $"Elevated script exited {p.ExitCode}");
+            }
+            catch (Exception ex)
+            {
+                return (false, ex.Message);
+            }
+            finally
+            {
+                try { File.Delete(tempPs1); } catch { }
+            }
+        }
+
+        public static SleepTelemetry QueryLastSleepTelemetry()
+        {
+            var res = new SleepTelemetry();
+
+            try
+            {
+                var wakeQuery = new EventLogQuery(
+                    "System",
+                    PathType.LogName,
+                    "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]")
+                {
+                    ReverseDirection = true
+                };
+
+                DateTime cutoff = DateTime.Now.AddHours(-24);
+                using var wakeReader = new EventLogReader(wakeQuery);
+                for (int i = 0; i < 40; i++)
+                {
+                    using var ev = wakeReader.ReadEvent();
+                    if (ev == null) break;
+                    if (ev.TimeCreated.HasValue && ev.TimeCreated.Value < cutoff) break;
+                    var map = ParseEventData(ev.ToXml());
+                    int.TryParse(map.TryGetValue("WakeSourceType", out var wst) ? wst : "0", out int wakeType);
+                    map.TryGetValue("WakeTimerOwner", out var timerOwner);
+                    map.TryGetValue("WakeTimerContext", out var timerContext);
+                    map.TryGetValue("WakeSourceText", out var sourceText);
+
+                    if (wakeType == 2 || !string.IsNullOrWhiteSpace(timerOwner) || !string.IsNullOrWhiteSpace(timerContext))
+                    {
+                        string owner = !string.IsNullOrWhiteSpace(timerOwner) ? Path.GetFileName(timerOwner.Trim()) : "";
+                        string ctx = !string.IsNullOrWhiteSpace(timerContext) ? timerContext.Trim() : "";
+                        string src = string.IsNullOrEmpty(owner) ? ctx : (string.IsNullOrEmpty(ctx) ? owner : $"{owner} ({ctx})");
+                        if (string.IsNullOrEmpty(src)) src = "Wake Timer";
+                        res.UnwantedWakes24h.Add(new WakeEventRecord
+                        {
+                            Timestamp = ev.TimeCreated ?? DateTime.Now,
+                            Kind = "timer",
+                            Source = src
+                        });
+                    }
+                    else if (wakeType == 1 || !string.IsNullOrWhiteSpace(sourceText))
+                    {
+                        string src = !string.IsNullOrWhiteSpace(sourceText) ? sourceText.Trim() : "Device";
+                        res.UnwantedWakes24h.Add(new WakeEventRecord
+                        {
+                            Timestamp = ev.TimeCreated ?? DateTime.Now,
+                            Kind = "device",
+                            Source = src
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                var query = new EventLogQuery(
+                    "System",
+                    PathType.LogName,
+                    "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=507]]")
+                {
+                    ReverseDirection = true
+                };
+
+                DateTime cutoff = DateTime.Now.AddHours(-24);
+                using var reader = new EventLogReader(query);
+                for (int i = 0; i < 40; i++)
+                {
+                    using var ev = reader.ReadEvent();
+                    if (ev == null) break;
+                    var map = ParseEventData(ev.ToXml());
+                    if (!map.TryGetValue("SleepEntered", out var entered) ||
+                        !string.Equals(entered, "true", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    int.TryParse(map.TryGetValue("Reason", out var rs) ? rs : "0", out int reason);
+                    DateTime ts = ev.TimeCreated ?? DateTime.Now;
+                    if (!res.Available)
+                    {
+                        double.TryParse(map.TryGetValue("SleepDurationInUs", out var sd) ? sd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double sleepUs);
+                        double.TryParse(map.TryGetValue("HwDripsResidencyInUs", out var hd) ? hd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double hwUs);
+                        double.TryParse(map.TryGetValue("ActiveResidencyInUs", out var act) ? act : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double activeUs);
+                        double.TryParse(map.TryGetValue("FirstDripsEntryInUs", out var fd) ? fd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double firstUs);
+                        int.TryParse(map.TryGetValue("DripsTransitions", out var dt) ? dt : "0", out int transitions);
+                        bool disc = map.TryGetValue("DisconnectedStandby", out var ds) && string.Equals(ds, "true", StringComparison.OrdinalIgnoreCase);
+
+                        res.Available = true;
+                        res.Timestamp = ts;
+                        res.SleepSec = sleepUs / 1_000_000.0;
+                        res.HwDripsSec = hwUs / 1_000_000.0;
+                        res.ActiveSec = activeUs / 1_000_000.0;
+                        res.FirstDripsSec = firstUs / 1_000_000.0;
+                        res.DripsTransitions = transitions;
+                        res.Disconnected = disc;
+                    }
+
+                    // Kernel-Power 507 Reason 14 or 32 indicates a Modern Standby timer/maintenance wake
+                    if (ts >= cutoff && (reason == 14 || reason == 32))
+                    {
+                        res.UnwantedWakes24h.Add(new WakeEventRecord
+                        {
+                            Timestamp = ts,
+                            Kind = "timer",
+                            Source = $"Modern Standby Timer (Reason {reason})"
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            return res;
+        }
+
+        static Dictionary<string, string> ParseEventData(string xml)
+        {
+            var doc = XDocument.Parse(xml);
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in doc.Descendants().Where(x => x.Name.LocalName == "Data"))
+            {
+                var name = d.Attribute("Name")?.Value;
+                if (!string.IsNullOrEmpty(name)) map[name!] = d.Value;
+            }
+            return map;
+        }
+
+        public static string GenerateScript(SleepSettings s, IEnumerable<WakeSourceItem>? wakeItems = null)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("# ClawSleep exported power configuration script");
+            sb.AppendLine("# Run as Administrator if disabling wake-armed devices or scheduled tasks.");
+            sb.AppendLine();
+            sb.AppendLine($"$subSleep = '{SubSleep}'");
+            sb.AppendLine($"$subNone = '{SubNone}'");
+            sb.AppendLine($"$subButtons = '{SubButtons}'");
+            sb.AppendLine();
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidStandbyIdle} {s.AcSleepSec}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidStandbyIdle} {s.DcSleepSec}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.AcHibSec}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.DcHibSec}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.ButtonAction}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.ButtonAction}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subNone {GuidConnectivity} {s.Connectivity}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subNone {GuidConnectivity} {s.Connectivity}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidRtcWake} {s.RtcWake}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidRtcWake} {s.RtcWake}");
+            sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidHybridSleep} {s.HybridSleep}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHybridSleep} {s.HybridSleep}");
+            sb.AppendLine("powercfg /setactive SCHEME_CURRENT");
+
+            if (wakeItems != null)
+            {
+                var devices = wakeItems.Where(w => w.Kind == "device" && !w.Ignored).ToList();
+                if (devices.Count > 0)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("# Optional (requires Administrator): disable wake-armed devices");
+                    foreach (var d in devices)
+                        sb.AppendLine($"# powercfg /devicedisablewake \"{d.DisplayName}\"");
+                }
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("Write-Output 'ClawSleep settings applied.'");
+            return sb.ToString();
+        }
+
+        static void ReadAcDc(string text, string settingGuid, out int ac, out int dc)
+        {
+            ac = 0;
+            dc = 0;
+            int idx = text.IndexOf(settingGuid, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return;
+
+            int afterGuid = idx + settingGuid.Length;
+            var nextGuid = Regex.Match(
+                text.Substring(afterGuid),
+                @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+            string slice = nextGuid.Success
+                ? text.Substring(idx, settingGuid.Length + nextGuid.Index)
+                : text.Substring(idx);
+            var matches = Regex.Matches(slice, @"0x([0-9a-fA-F]{8})");
+            if (matches.Count < 2) return;
+
+            ac = Convert.ToInt32(matches[matches.Count - 2].Groups[1].Value, 16);
+            dc = Convert.ToInt32(matches[matches.Count - 1].Groups[1].Value, 16);
+        }
+
+        static IEnumerable<string> SplitLines(string text) =>
+            text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0);
+
+        static string RunPowerCfg(string args)
+        {
+            var (code, output) = RunExe("powercfg.exe", args);
+            if (code != 0) throw new InvalidOperationException($"powercfg {args} exited {code}: {output.Trim()}");
+            return output;
+        }
+
+        static (int ExitCode, string Output) RunExe(string exe, string args)
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            })!;
+            using var outMs = new MemoryStream();
+            using var errMs = new MemoryStream();
+            var tOut = p.StandardOutput.BaseStream.CopyToAsync(outMs);
+            var tErr = p.StandardError.BaseStream.CopyToAsync(errMs);
+            System.Threading.Tasks.Task.WaitAll(new[] { tOut, tErr }, 10000);
+            p.WaitForExit(10000);
+            string stdout = DecodeConsoleBytes(outMs.ToArray());
+            string stderr = DecodeConsoleBytes(errMs.ToArray());
+            return (p.ExitCode, string.IsNullOrWhiteSpace(stdout) ? stderr : stdout);
+        }
+
+        static string DecodeConsoleBytes(byte[] bytes)
+        {
+            if (bytes.Length == 0) return "";
+            try
+            {
+                return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+            }
+            catch
+            {
+                try
+                {
+                    return Encoding.GetEncoding(CultureInfo.InstalledUICulture.TextInfo.OEMCodePage).GetString(bytes);
+                }
+                catch
+                {
+                    return Encoding.Default.GetString(bytes);
+                }
+            }
+        }
+    }
+}
+
