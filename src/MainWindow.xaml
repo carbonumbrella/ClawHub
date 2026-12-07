@@ -300,14 +300,16 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipWakeSrc}"/>
+                            </StackPanel>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="12,10" Margin="0,0,0,10">
                                 <StackPanel>
                                     <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Padding="10,5" Margin="0,0,6,0"/>
-                                        <Button x:Name="BtnWakeHide" Content="{DynamicResource Str_BtnWakeHide}" Style="{StaticResource Flat}" Click="BtnWakeHide_Click" Padding="10,5" Margin="0,0,6,0"/>
-                                        <Button x:Name="BtnWakeUnhide" Content="{DynamicResource Str_BtnWakeUnhide}" Style="{StaticResource Flat}" Click="BtnWakeUnhide_Click" Padding="10,5"/>
+                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Padding="10,5" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click" Padding="10,5"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

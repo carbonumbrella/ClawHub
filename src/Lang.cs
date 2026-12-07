@@ -147,9 +147,9 @@ namespace ClawHub
             ["EnableHib"] = ("Включить гибернацию Windows", "Enable Windows Hibernate"),
 
             ["SecWakeSrc"] = ("ИСТОЧНИКИ ПРОБУЖДЕНИЯ", "WAKE SOURCES"),
+            ["TipWakeSrc"] = ("Показывает устройства и задачи, которым разрешено будить консоль из сна. Кнопка «Отключить» забирает это право, а «Вернуть права» восстанавливает его для отключённых ранее.", "Lists devices and tasks allowed to wake the console from sleep. Disable revokes wake permission; Restore grants it back to previously disabled items."),
             ["BtnWakeDisable"] = ("Отключить", "Disable"),
-            ["BtnWakeHide"] = ("Скрыть", "Hide"),
-            ["BtnWakeUnhide"] = ("Вернуть", "Unhide"),
+            ["BtnWakeRestore"] = ("Вернуть права", "Restore"),
             ["BtnSleepReset"] = ("Сбросить схему питания Windows", "Reset Windows power plan"),
 
             // Tab 2: Ambilight

@@ -50,6 +50,7 @@ namespace ClawHub
         public string Language { get; set; } = "auto";
         public SleepSettings Settings { get; set; } = SleepEngine.Preset(SleepProfile.Portable);
         public List<string> IgnoredWakeSources { get; set; } = new List<string>();
+        public List<WakeSourceItem> DisabledWakeSources { get; set; } = new List<WakeSourceItem>();
     }
 
     public sealed class WakeSourceItem
@@ -403,18 +404,26 @@ namespace ClawHub
             catch { }
         }
 
-        public static (bool Ok, string? Error) DisableWakeSourcesElevated(IEnumerable<WakeSourceItem> items)
+        public static (bool Ok, string? Error) DisableWakeSourcesElevated(IEnumerable<WakeSourceItem> items) =>
+            SetWakeSourcesElevated(items, false);
+
+        public static (bool Ok, string? Error) RestoreWakeSourcesElevated(IEnumerable<WakeSourceItem> items) =>
+            SetWakeSourcesElevated(items, true);
+
+        private static (bool Ok, string? Error) SetWakeSourcesElevated(IEnumerable<WakeSourceItem> items, bool enable)
         {
             var targets = items.ToList();
             if (targets.Count == 0) return (true, null);
 
+            string verb = enable ? "/deviceenablewake" : "/devicedisablewake";
+            string wakeVal = enable ? "$true" : "$false";
             var sb = new StringBuilder();
             foreach (var item in targets)
             {
                 string esc = item.DisplayName.Replace("'", "''");
                 if (item.Kind == "device")
                 {
-                    sb.AppendLine($"& powercfg.exe /devicedisablewake '{esc}'");
+                    sb.AppendLine($"& powercfg.exe {verb} '{esc}'");
                 }
                 else if (item.Kind == "task")
                 {
@@ -424,11 +433,11 @@ namespace ClawHub
                     string ep = taskPath.Replace("'", "''");
                     string en = taskName.Replace("'", "''");
                     sb.AppendLine($"$t = Get-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue");
-                    sb.AppendLine("if ($t) { $t.Settings.WakeToRun = $false; Set-ScheduledTask -InputObject $t | Out-Null }");
+                    sb.AppendLine($"if ($t) {{ $t.Settings.WakeToRun = {wakeVal}; Set-ScheduledTask -InputObject $t | Out-Null }}");
                 }
             }
 
-            string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-DisableWake-{Guid.NewGuid():N}.ps1");
+            string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-Wake-{Guid.NewGuid():N}.ps1");
             try
             {
                 File.WriteAllText(tempPs1, sb.ToString(), new UTF8Encoding(true));
