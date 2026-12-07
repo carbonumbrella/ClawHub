@@ -19,7 +19,7 @@ namespace ClawHub
         private readonly DispatcherTimer _ambTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
         private readonly Border[] _ledDots = new Border[9];
         private readonly SolidColorBrush[] _ledBrushes = new SolidColorBrush[9];
-        private bool _loading;
+        private bool _loading = true;
         private AppConfig _sleepCfg = new();
         private SleepSettings _sleepLive = SleepEngine.Preset(SleepProfile.Portable);
         private List<WakeSourceItem> _wakeItems = new();
