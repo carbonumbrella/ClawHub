@@ -450,6 +450,13 @@ foreach ($m in $monitors) {
                 } else { 0 }
                 Add-Line "EDID DTD0       : ${hActive}x${vActive} @ ${hz}Hz (PClk=$([int]($pclk/1000))kHz, HTotal=$($hActive+$hBlank), VTotal=$($vActive+$vBlank), ExtBlocks=$($e[126]))"
             }
+            $hex = ($e | ForEach-Object { $_.ToString('X2') }) -join ' '
+            Add-Line "EDID Raw ($($e.Length)B) : $hex"
+        }
+        if ($hasOverride) {
+            $eo = [byte[]]$props.EDID_OVERRIDE
+            $hexO = ($eo | ForEach-Object { $_.ToString('X2') }) -join ' '
+            Add-Line "EDID_OVERRIDE   : $hexO"
         }
     }
 }
@@ -628,6 +635,52 @@ if ($running) {
 }
 
 $summary.Add("Tab3 Input: XInputConnected=$xConnected, Desktop/TouchKbd probed")
+
+# ============================================================================
+# 6. FULL DEVICE CONFIGURATION (FOR ADAPTATION)
+# ============================================================================
+Add-Section '6. FULL DEVICE CONFIGURATION (FOR ADAPTATION)'
+
+Add-Sub 'ICM Color Profile Associations'
+foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display', 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display')) {
+    if (Test-Path $root) {
+        Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object {
+            $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            Add-Line "$($_.PSChildName) : Profile=$($p.ICMProfile) UsePerUser=$($p.UsePerUserProfiles)"
+        }
+    }
+}
+
+Add-Sub 'Key PnP Hardware IDs (Display, HIDClass, Sensor, Xbox360Class, USB, Media)'
+$targetClasses = @('Display', 'HIDClass', 'Sensor', 'Xbox360Class', 'USB', 'Media')
+$entities = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
+    Where-Object { $_.PNPClass -in $targetClasses } |
+    Sort-Object PNPClass, Name
+foreach ($ent in $entities) {
+    $hw = if ($ent.HardwareID) { ($ent.HardwareID | Select-Object -First 3) -join '; ' } else { '' }
+    Add-Line "$($ent.PNPClass) | $($ent.Status) | $($ent.Name) | Mfg=$($ent.Manufacturer) | Svc=$($ent.Service) | ID=$($ent.PNPDeviceID) | HW=[$hw]"
+}
+
+Add-Sub 'All PnP Devices (Compact Inventory)'
+$allPnp = Get-PnpDevice -ErrorAction SilentlyContinue | Sort-Object Class, FriendlyName
+foreach ($d in $allPnp) {
+    Add-Line "$($d.Status) | $($d.Class) | $($d.FriendlyName) | $($d.Manufacturer) | $($d.InstanceId)"
+}
+
+Add-Sub 'Third-Party / Hardware Services'
+$svcs = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue |
+    Where-Object { $_.PathName -and $_.PathName -notmatch '^C:\\Windows\\system32\\svchost\.exe' } |
+    Sort-Object Name
+foreach ($sv in $svcs) {
+    Add-Line "$($sv.State) ($($sv.StartMode)) | $($sv.Name) | $($sv.DisplayName) | $($sv.PathName)"
+}
+
+Add-Sub 'Non-Microsoft Scheduled Tasks'
+$tasks = Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' } | Sort-Object TaskPath, TaskName
+foreach ($t in $tasks) {
+    $act = ($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
+    Add-Line "$($t.State) | $($t.TaskPath)$($t.TaskName) | WakeToRun=$($t.Settings.WakeToRun) | $act"
+}
 
 # ============================================================================
 # SUMMARY & SAVE
