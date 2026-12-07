@@ -442,16 +442,6 @@ namespace ClawHub
             RefreshSleepStatus();
         }
 
-        private void BtnExportPs1_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new SaveFileDialog { FileName = "claw-sleep-profile.ps1", Filter = "PowerShell (*.ps1)|*.ps1" };
-            if (dlg.ShowDialog() == true)
-            {
-                File.WriteAllText(dlg.FileName, SleepEngine.GenerateScript(_sleepLive, _wakeItems));
-                MessageBox.Show(dlg.FileName, "ClawHub", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-        }
-
         private void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -568,6 +558,8 @@ namespace ClawHub
         private void ChkInputOption_Changed(object sender, RoutedEventArgs e)
         {
             if (_loading || _renderOnly) return;
+            if (sender == ChkAutoRotate && ChkAutoRotate.IsChecked == true && !InputEngine.IsAutoRotateProvisioned())
+                InputEngine.ProvisionAutoRotateElevated();
             Cfg.HapticsEnabled = ChkHaptics.IsChecked == true;
             Cfg.ExplorerNavEnabled = ChkExplorerNav.IsChecked == true;
             Cfg.AutoRotateEnabled = ChkAutoRotate.IsChecked == true;

@@ -19,8 +19,8 @@ namespace ClawHub
 
         public HelpTip()
         {
-            Width = Height = 20;
-            CornerRadius = new CornerRadius(10);
+            Width = Height = 18;
+            CornerRadius = new CornerRadius(9);
             Margin = new Thickness(7, 0, 0, 0);
             VerticalAlignment = VerticalAlignment.Center;
             Cursor = Cursors.Hand;
@@ -28,8 +28,12 @@ namespace ClawHub
             var q = new TextBlock
             {
                 Text = "?",
-                FontSize = 11.5,
+                FontSize = 11,
                 FontWeight = FontWeights.Bold,
+                LineHeight = 14,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                TextAlignment = TextAlignment.Center,
+                Padding = new Thickness(0, 0, 0, 1),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };

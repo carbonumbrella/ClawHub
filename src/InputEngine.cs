@@ -350,6 +350,24 @@ namespace ClawHub
             catch { return false; }
         }
 
+        public static bool ProvisionAutoRotateElevated()
+        {
+            try
+            {
+                const string key = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation";
+                string cmd = $"/c reg add \"{key}\" /v SlateEnable /t REG_DWORD /d 1 /f && reg add \"{key}\" /v SensorPresent /t REG_DWORD /d 1 /f";
+                using var p = Process.Start(new ProcessStartInfo("cmd.exe", cmd)
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                if (p == null || !p.WaitForExit(15000)) return false;
+                return p.ExitCode == 0 && IsAutoRotateProvisioned();
+            }
+            catch { return false; }
+        }
+
         public static bool IsRotationUnlocked()
         {
             try

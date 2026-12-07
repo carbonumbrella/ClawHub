@@ -133,20 +133,24 @@ namespace ClawHub
             ["NoSleepLog"] = ("Нет данных о последнем сне.", "No recent sleep session data."),
 
             ["SecPowerBtn"] = ("КНОПКА ПИТАНИЯ И ЗАЩИТА", "POWER BUTTON & PROTECTION"),
-            ["BtnSleep"] = ("Кнопка: Сон", "Button: Sleep"),
-            ["BtnHib"] = ("Кнопка: Гиберн.", "Button: Hibernate"),
+            ["PowerBtnAction"] = ("Действие кнопки питания", "Power button action"),
+            ["BtnSleep"] = ("Сон", "Sleep"),
+            ["BtnHib"] = ("Гибернация", "Hibernate"),
             ["StandbyNet"] = ("Сеть во сне", "Network in standby"),
+            ["TipStandbyNet"] = ("Разрешает сети работать во время сна. Если выключено, Wi-Fi отключается и не разряжает батарею.", "Allows network activity during sleep. Turn off to avoid background battery drain."),
             ["RtcWake"] = ("Пробуждение по таймерам", "Wake timers"),
+            ["TipRtcWake"] = ("Разрешает задачам и обновлениям Windows будить консоль из сна по расписанию.", "Allows scheduled Windows tasks and updates to wake the device from sleep."),
             ["HybridSleep"] = ("Гибридный спящий режим", "Hybrid sleep"),
+            ["TipHybridSleep"] = ("При переходе в сон дополнительно сохраняет состояние в файл на диске на случай разряда батареи.", "Also saves memory to disk when sleeping in case power is lost."),
             ["SleepCheckLogon"] = ("Проверять профиль сна при входе", "Verify sleep profile at logon"),
+            ["TipSleepCheckLogon"] = ("При входе в Windows проверяет настройки сна и восстанавливает их, если система их сбросила.", "Verifies sleep settings at logon and restores them if Windows resets them."),
             ["EnableHib"] = ("Включить гибернацию Windows", "Enable Windows Hibernate"),
 
             ["SecWakeSrc"] = ("ИСТОЧНИКИ ПРОБУЖДЕНИЯ", "WAKE SOURCES"),
             ["BtnWakeDisable"] = ("Отключить", "Disable"),
             ["BtnWakeHide"] = ("Скрыть", "Hide"),
             ["BtnWakeUnhide"] = ("Вернуть", "Unhide"),
-            ["BtnExportPs1"] = ("Экспорт .ps1", "Export .ps1"),
-            ["BtnSleepReset"] = ("Сброс Windows", "Reset Windows"),
+            ["BtnSleepReset"] = ("Сбросить схему питания Windows", "Reset Windows power plan"),
 
             // Tab 2: Ambilight
             ["SecAmbState"] = ("ПОДСВЕТКА КОНТРОЛЛЕРА", "CONTROLLER BACKLIGHT"),
