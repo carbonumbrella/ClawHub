@@ -230,7 +230,7 @@ namespace ClawHub
 
             TxtResStatus.Text = DisplayEngine.IsCustomResolutionInstalled()
                 ? (Lang.IsRu ? "1600x1000 и 1536x960 установлены" : "1600x1000 & 1536x960 installed")
-                : (Lang.IsRu ? "Не установлены (только штатные разрешения)" : "Not installed (stock modes only)");
+                : (Lang.IsRu ? "Не установлены (штатные разрешения)" : "Not installed (stock modes)");
             RefreshRotateStatus();
         }
 
@@ -315,8 +315,8 @@ namespace ClawHub
                     double pct = snap.LastSleep.SleepSec > 0 ? snap.LastSleep.HwDripsSec * 100.0 / snap.LastSleep.SleepSec : 0;
                     string src = snap.LastSleep.UnwantedWakes24h.Count > 0 ? snap.LastSleep.UnwantedWakes24h[0].Source : "-";
                     TxtLastSleep.Text = Lang.IsRu
-                        ? $"Последний сон: {snap.LastSleep.SleepSec / 60:F0} мин | глубокий сон {pct:F0}% | источник пробуждения: {src}"
-                        : $"Last sleep: {snap.LastSleep.SleepSec / 60:F0} min | deep sleep {pct:F0}% | wake source: {src}";
+                        ? $"Последний сон: {snap.LastSleep.SleepSec / 60:F0} мин | аппаратный сон {pct:F1}% | переходов: {snap.LastSleep.DripsTransitions} | источник: {src}"
+                        : $"Last sleep: {snap.LastSleep.SleepSec / 60:F0} min | hardware sleep {pct:F1}% | transitions: {snap.LastSleep.DripsTransitions} | source: {src}";
                     if (snap.LastSleep.UnwantedWakes24h.Count > 0)
                     {
                         var lines = snap.LastSleep.UnwantedWakes24h.Take(3)
@@ -558,9 +558,9 @@ namespace ClawHub
                 EngineStatus.PausedScreenOff => Lang.IsRu ? "Пауза: экран погашен" : "Paused: screen off",
                 EngineStatus.OffOnBattery => Lang.IsRu ? "Выключена (питание от батареи)" : "Off (on battery)",
                 EngineStatus.EcoOnBattery => Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)",
-                EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание изображения с экрана..." : "Waiting for screen image...",
+                EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание захвата экрана..." : "Waiting for screen capture...",
                 EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw не найден" : "MSI Claw controller not found",
-                _ => Lang.IsRu ? "Работает" : "Running"
+                _ => Lang.IsRu ? "Работает: захват экрана и подсветка" : "Running: screen capture & lighting"
             };
         }
 

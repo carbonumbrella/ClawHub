@@ -74,29 +74,29 @@ namespace ClawHub
             ["ExitCodeErr"] = ("Ошибка выполнения (код {0}).", "Execution error (code {0})."),
 
             // Tab 0: Display & VRR
-            ["SecVrr"] = ("АДАПТИВНАЯ ЧАСТОТА (VRR) И LFC", "ADAPTIVE REFRESH (VRR) & LFC"),
+            ["SecVrr"] = ("INTEL ARC SYNC (VRR) И LFC", "INTEL ARC SYNC (VRR) & LFC"),
             ["TipVrr"] = (
-                "Снижает нижнюю границу адаптивной частоты экрана (48..120 Гц вместо заводских 60..120 Гц) и управляет сглаживанием при падении FPS.",
-                "Lowers the adaptive refresh rate floor (48..120 Hz vs stock 60..120 Hz) and controls frame smoothing below the VRR floor."),
+                "Снижает нижнюю границу адаптивной частоты экрана (48..120 Гц вместо заводских 60..120 Гц) и управляет компенсацией низкого FPS (LFC).",
+                "Lowers the adaptive refresh rate floor (48..120 Hz vs stock 60..120 Hz) and controls Low Framerate Compensation (LFC)."),
             ["VrrFull"] = ("48..120 Гц", "48..120 Hz"),
             ["VrrStock"] = ("60..120 Гц", "60..120 Hz"),
             ["VrrOff"] = ("Выкл", "Off"),
-            ["LfcTitle"] = ("LFC (компенсация низкого FPS)", "LFC (Low Framerate Compensation)"),
-            ["LfcSub"] = ("Плавная картинка при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
+            ["LfcTitle"] = ("LFC (Low Framerate Compensation)", "LFC (Low Framerate Compensation)"),
+            ["LfcSub"] = ("Сглаживание при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
             ["VrrCheckLogon"] = ("Проверять и восстанавливать VRR при входе", "Verify and restore VRR at logon"),
             ["BtnApplyVrr"] = ("Применить VRR", "Apply VRR"),
             ["BtnDefaultVrr"] = ("Заводской", "Stock"),
 
             ["SecRes"] = ("ДОПОЛНИТЕЛЬНЫЕ РАЗРЕШЕНИЯ 16:10", "CUSTOM 16:10 RESOLUTIONS"),
             ["TipRes"] = (
-                "Добавляет в список режимов экрана 1600x1000 и 1536x960 с поддержкой VRR 48..120 Гц и перезапускает видеодрайвер.",
-                "Adds 1600x1000 and 1536x960 display modes with 48..120 Hz VRR support and restarts the graphics driver."),
+                "Добавляет разрешения 1600x1000 (1.20x) и 1536x960 (1.25x) с сохранением VRR 48..120 Гц и перезапускает видеодрайвер.",
+                "Adds 1600x1000 (1.20x) and 1536x960 (1.25x) modes while keeping 48..120 Hz VRR, then restarts the graphics driver."),
             ["BtnResInstall"] = ("Установить", "Install"),
             ["BtnResRemove"] = ("Удалить", "Remove"),
 
             ["SecColor"] = ("ЦВЕТОВОЙ ПРОФИЛЬ 6500K", "6500K COLOR PROFILE"),
-            ["ColorTitle"] = ("Калиброванный профиль дисплея", "Calibrated display profile"),
-            ["ColorSub"] = ("Более тёплый и точный белый 6500K вместо холодного заводского", "Warmer, accurate 6500K white point instead of stock"),
+            ["ColorTitle"] = ("Калиброванный цветовой профиль", "Calibrated color profile"),
+            ["ColorSub"] = ("Точка белого 6500K вместо ~7850K", "6500K white point instead of ~7850K"),
             ["BtnColorApply"] = ("Установить", "Install"),
             ["BtnColorRemove"] = ("Удалить", "Remove"),
 
@@ -145,13 +145,13 @@ namespace ClawHub
             ["BtnWakeDisable"] = ("Отключить", "Disable"),
             ["BtnWakeHide"] = ("Скрыть", "Hide"),
             ["BtnWakeUnhide"] = ("Вернуть", "Unhide"),
-            ["BtnExportPs1"] = ("Экспорт скрипта", "Export script"),
+            ["BtnExportPs1"] = ("Экспорт .ps1", "Export .ps1"),
             ["BtnSleepReset"] = ("Сброс Windows", "Reset Windows"),
 
             // Tab 2: Ambilight
             ["SecAmbState"] = ("ПОДСВЕТКА КОНТРОЛЛЕРА", "CONTROLLER BACKLIGHT"),
             ["AmbEnable"] = ("Включить динамическую подсветку", "Enable dynamic backlight"),
-            ["AmbEnableSub"] = ("Подсвечивает стики и кнопки в цвет экрана или выбранным цветом", "Colors sticks and buttons from screen content or custom colors"),
+            ["AmbEnableSub"] = ("Захват цветов экрана и обновление подсветки стиков и кнопок в реальном времени", "Screen color capture and real-time stick and button backlighting"),
             ["AmbModeLabel"] = ("Режим подсветки", "Lighting mode"),
             ["ModeAmbient"] = ("Мягкий", "Ambient"),
             ["ModeVibrant"] = ("Яркий", "Vibrant"),
@@ -175,7 +175,7 @@ namespace ClawHub
             // Tab 3: Input & System
             ["SecInput"] = ("ВВОД И ВИБРООТКЛИК", "INPUT & HAPTICS"),
             ["HapticsTitle"] = ("Виброотклик экранной клавиатуры", "Touch keyboard haptics"),
-            ["HapticsSub"] = ("Короткая вибрация геймпада при нажатии клавиш на сенсорной клавиатуре", "Short controller vibration on touch keyboard taps"),
+            ["HapticsSub"] = ("Короткий тактильный отклик геймпада при нажатиях на сенсорной клавиатуре", "Short controller haptic feedback on touch keyboard taps"),
             ["HapticStrength"] = ("Сила импульса", "Pulse strength"),
             ["StrSoft"] = ("Мягкий", "Soft"),
             ["StrMed"] = ("Средний", "Medium"),
@@ -185,13 +185,13 @@ namespace ClawHub
             ["NavSub"] = ("A: открыть, B: назад, Y: вверх, X: контекстное меню", "A: open, B: back, Y: up, X: context menu"),
 
             ["SecOpt"] = ("ОПТИМИЗАЦИЯ WINDOWS 11", "WINDOWS 11 OPTIMIZATION"),
-            ["OptSub"] = ("Рекомендуется запускать после крупных обновлений Windows 11.", "Recommended to run after major Windows 11 updates."),
-            ["BtnOptGh"] = ("Открыть оптимизатор на GitHub", "Open optimizer on GitHub"),
+            ["OptSub"] = ("Скрипт optimize-handheld рекомендуется запускать после крупных обновлений Windows 11.", "Run optimize-handheld after major Windows 11 updates."),
+            ["BtnOptGh"] = ("Открыть optimize-handheld на GitHub", "Open optimize-handheld on GitHub"),
 
             ["SecHub"] = ("ПРИЛОЖЕНИЕ CLAWHUB", "CLAWHUB APP"),
             ["AutostartTitle"] = ("Запускать ClawHub при входе в Windows", "Start ClawHub at Windows logon"),
             ["TrayCloseTitle"] = ("Сворачивать в трей при закрытии окна", "Minimize to tray on close"),
-            ["TrayCloseSub"] = ("При нажатии на крестик программа продолжит работу в трее", "Clicking close keeps the app running in the tray"),
+            ["TrayCloseSub"] = ("Меню в трее: Настройки и Выход", "Tray menu: Settings and Exit"),
             ["BtnSetupWizard"] = ("Мастер настройки", "Setup wizard"),
         };
     }
