@@ -238,8 +238,9 @@ end;
 procedure RemoveLegacyApps;
 var
   I, Code: Integer;
-  ExePath, UninstExe: string;
+  ExePath, UninstExe, ElevatedCmd: string;
 begin
+  ElevatedCmd := '';
   for I := 0 to 3 do
   begin
     if not (LegacyApps[I].Running or LegacyApps[I].HasTask or LegacyApps[I].Installed) then Continue;
@@ -255,7 +256,14 @@ begin
     // 2. Kill any lingering process and delete scheduled logon task
     Exec('taskkill.exe', '/IM "' + LegacyApps[I].ProcName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Sleep(250);
-    Exec('schtasks.exe', '/Delete /TN "' + LegacyApps[I].TaskName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    if not Exec('schtasks.exe', '/Delete /TN "' + LegacyApps[I].TaskName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    begin
+      if TaskExists(LegacyApps[I].TaskName) then
+      begin
+        if ElevatedCmd <> '' then ElevatedCmd := ElevatedCmd + ' & ';
+        ElevatedCmd := ElevatedCmd + 'schtasks /Delete /TN "' + LegacyApps[I].TaskName + '" /F';
+      end;
+    end;
 
     // 3. Run Inno uninstaller if registered
     UninstExe := GetQuietUninstallExe(LegacyApps[I].UninstKey);
@@ -265,13 +273,15 @@ begin
     // 4. Clean up directories, shortcuts & Run keys if any remain
     if DirExists(LegacyApps[I].Path1) then DelTree(LegacyApps[I].Path1, True, True, True);
     if (LegacyApps[I].Path2 <> '') and DirExists(LegacyApps[I].Path2) then DelTree(LegacyApps[I].Path2, True, True, True);
-    if LegacyApps[I].Name = 'kbdhaptic' then
-    begin
-      DeleteFile(ExpandConstant('{userdesktop}\kbdhaptic.lnk'));
-      DeleteFile(ExpandConstant('{userprograms}\kbdhaptic.lnk'));
-    end;
+    DeleteFile(ExpandConstant('{userdesktop}\' + LegacyApps[I].Name + '.lnk'));
+    DeleteFile(ExpandConstant('{userprograms}\' + LegacyApps[I].Name + '.lnk'));
+    if LegacyApps[I].Name = 'ClawAmbilight' then
+      DeleteFile(ExpandConstant('{userprograms}\Подсветка Claw.lnk'));
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', LegacyApps[I].Name);
   end;
+
+  if ElevatedCmd <> '' then
+    ShellExec('runas', ExpandConstant('{sys}\cmd.exe'), '/c ' + ElevatedCmd, '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function InitializeSetup: Boolean;
