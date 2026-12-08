@@ -300,13 +300,16 @@ namespace ClawHub
                 string noneText = RunPowerCfg($"/qh SCHEME_CURRENT {SubNone}");
                 string btnText = RunPowerCfg($"/qh SCHEME_CURRENT {SubButtons}");
 
-                ReadAcDc(sleepText, GuidStandbyIdle, out int prevAcSleep, out int prevDcSleep);
-                ReadAcDc(videoText, GuidVideoIdle, out int prevAcVideo, out int prevDcVideo);
-                ReadAcDc(sleepText, GuidHibernateIdle, out int prevAcHib, out int prevDcHib);
-                ReadAcDc(btnText, GuidPowerButton, out int prevAcBtn, out int prevDcBtn);
-                ReadAcDc(noneText, GuidConnectivity, out int prevAcConn, out int prevDcConn);
-                ReadAcDc(sleepText, GuidRtcWake, out int prevAcRtc, out int prevDcRtc);
-                ReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb);
+                if (!TryReadAcDc(sleepText, GuidStandbyIdle, out int prevAcSleep, out int prevDcSleep) ||
+                    !TryReadAcDc(videoText, GuidVideoIdle, out int prevAcVideo, out int prevDcVideo) ||
+                    !TryReadAcDc(sleepText, GuidHibernateIdle, out int prevAcHib, out int prevDcHib) ||
+                    !TryReadAcDc(btnText, GuidPowerButton, out int prevAcBtn, out int prevDcBtn) ||
+                    !TryReadAcDc(noneText, GuidConnectivity, out int prevAcConn, out int prevDcConn) ||
+                    !TryReadAcDc(sleepText, GuidRtcWake, out int prevAcRtc, out int prevDcRtc) ||
+                    !TryReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb))
+                {
+                    return (false, "Failed to read current power scheme values before applying changes.");
+                }
 
                 var steps = new (string ApplyArgs, string RollbackArgs)[]
                 {
@@ -494,11 +497,12 @@ namespace ClawHub
                     sb.AppendLine("    Set-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null");
                     sb.AppendLine($"    Add-Content -LiteralPath $resFile -Value '{escId}' -Encoding UTF8");
                 }
-                sb.AppendLine("} catch { $failed = $true; Write-Error $_ }");
+                sb.AppendLine("} catch { $failed = $true }");
             }
             sb.AppendLine("if ($failed) { exit 1 }");
 
             string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-Wake-{Guid.NewGuid():N}.ps1");
+            bool exited = false;
             try
             {
                 File.WriteAllText(tempPs1, sb.ToString(), new UTF8Encoding(true));
@@ -510,7 +514,10 @@ namespace ClawHub
                 };
                 using var p = Process.Start(psi);
                 if (p == null) return (false, "Failed to start elevated PowerShell", succeeded);
-                p.WaitForExit(30000);
+                exited = p.WaitForExit(30000);
+                if (!exited)
+                    return (false, "Elevated wake-source operation timed out (still running).", succeeded);
+
                 if (File.Exists(resFile))
                 {
                     foreach (var line in File.ReadAllLines(resFile, Encoding.UTF8))
@@ -529,8 +536,11 @@ namespace ClawHub
             }
             finally
             {
-                try { File.Delete(tempPs1); } catch { }
-                try { File.Delete(resFile); } catch { }
+                if (exited || !File.Exists(resFile))
+                {
+                    try { File.Delete(tempPs1); } catch { }
+                    try { File.Delete(resFile); } catch { }
+                }
             }
         }
 
@@ -703,12 +713,15 @@ namespace ClawHub
             return sb.ToString();
         }
 
-        static void ReadAcDc(string text, string settingGuid, out int ac, out int dc)
+        static void ReadAcDc(string text, string settingGuid, out int ac, out int dc) =>
+            TryReadAcDc(text, settingGuid, out ac, out dc);
+
+        static bool TryReadAcDc(string text, string settingGuid, out int ac, out int dc)
         {
             ac = 0;
             dc = 0;
             int idx = text.IndexOf(settingGuid, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0) return;
+            if (idx < 0) return false;
 
             int afterGuid = idx + settingGuid.Length;
             var nextGuid = Regex.Match(
@@ -718,10 +731,11 @@ namespace ClawHub
                 ? text.Substring(idx, settingGuid.Length + nextGuid.Index)
                 : text.Substring(idx);
             var matches = Regex.Matches(slice, @"0x([0-9a-fA-F]{8})");
-            if (matches.Count < 2) return;
+            if (matches.Count < 2) return false;
 
             ac = Convert.ToInt32(matches[matches.Count - 2].Groups[1].Value, 16);
             dc = Convert.ToInt32(matches[matches.Count - 1].Groups[1].Value, 16);
+            return true;
         }
 
         static IEnumerable<string> SplitLines(string text) =>

@@ -269,7 +269,9 @@ begin
     finally
       FindClose(R);
     end;
-  end;
+  end
+  else
+    Result := False;
 end;
 
 procedure RemoveLegacyApps;
