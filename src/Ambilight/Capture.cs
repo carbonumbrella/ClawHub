@@ -78,11 +78,13 @@ namespace ClawHub
             }
             try
             {
-                if (info.LastPresentTime == 0) return null;  // only the pointer moved
                 using (res)
-                using (var tex = res.QueryInterface<ID3D11Texture2D>())
                 {
-                    _ctx!.CopySubresourceRegion(_mip!, 0, 0, 0, 0, tex, 0);
+                    if (info.LastPresentTime == 0) return null;  // only the pointer moved
+                    using (var tex = res.QueryInterface<ID3D11Texture2D>())
+                    {
+                        _ctx!.CopySubresourceRegion(_mip!, 0, 0, 0, 0, tex, 0);
+                    }
                 }
                 _ctx!.GenerateMips(_srv!);
                 _ctx.CopySubresourceRegion(_staging!, 0, 0, 0, 0, _mip!, (uint)_level);

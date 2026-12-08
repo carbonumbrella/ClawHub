@@ -240,6 +240,7 @@ namespace ClawHub
 
             // Validate existing backup or create a verified v2 backup before touching registry
             bool createdBackupNow = false;
+            EdidBackup? createdBackupObj = null;
             if (File.Exists(EdidBackupPath))
             {
                 var (ok, _, isLegacyV1, err) = TryLoadBackup(devParams);
@@ -252,7 +253,8 @@ namespace ClawHub
                 try
                 {
                     string devNode = devParams.Substring(0, devParams.Length - @"\Device Parameters".Length);
-                    string? driver = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
+                    using var devNodeKey = Registry.LocalMachine.OpenSubKey(devNode);
+                    string? driver = devNodeKey?.GetValue("Driver")?.ToString();
                     if (driver != null && !ValidDriverRx.IsMatch(driver)) driver = null;
 
                     using var devOv = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
@@ -277,6 +279,7 @@ namespace ClawHub
                     File.WriteAllText(tmpBackup, JsonSerializer.Serialize(backup));
                     File.Move(tmpBackup, EdidBackupPath, true);
                     createdBackupNow = true;
+                    createdBackupObj = backup;
                     var (ok, _, _, err) = TryLoadBackup(devParams);
                     if (!ok)
                     {
@@ -329,9 +332,24 @@ pnputil /restart-device "$($gpu.InstanceId)" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)" }
 """;
             var res = RunElevatedPowerShell(script, Lang.S("ResInstallOk"));
-            if (!res.Ok && createdBackupNow)
+            if (!res.Ok && createdBackupNow && createdBackupObj != null)
             {
-                try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
+                // Only remove the new backup if registry was NOT modified (e.g. UAC cancelled);
+                // if registry already has our changes (e.g. pnputil failed), keep the backup for rollback.
+                bool devUnchanged = VerifyEdidBranchState(
+                    createdBackupObj.EnumPath + @"\EDID_OVERRIDE",
+                    createdBackupObj.HadDeviceOverride,
+                    createdBackupObj.DeviceBlock0 ?? "",
+                    createdBackupObj.DeviceBlock1 ?? "");
+                bool drvUnchanged = string.IsNullOrEmpty(createdBackupObj.Driver) || VerifyEdidBranchState(
+                    $@"SYSTEM\CurrentControlSet\Control\Class\{createdBackupObj.Driver}\EDID_OVERRIDE",
+                    createdBackupObj.HadDriverOverride,
+                    createdBackupObj.DriverBlock0 ?? "",
+                    createdBackupObj.DriverBlock1 ?? "");
+                if (devUnchanged && drvUnchanged)
+                {
+                    try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
+                }
             }
             return res;
         }

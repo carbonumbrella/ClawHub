@@ -675,9 +675,16 @@ namespace ClawHub
                     return (false, "Elevated wake-source operation timed out (still running).", succeeded);
                 }
 
-                return p.ExitCode == 0
+                if (!p.HasExited) p.WaitForExit(2000);
+                if (p.HasExited)
+                {
+                    return p.ExitCode == 0
+                        ? (true, null, succeeded)
+                        : (false, $"Elevated script exited {p.ExitCode}", succeeded);
+                }
+                return succeeded.Count == targets.Count
                     ? (true, null, succeeded)
-                    : (false, $"Elevated script exited {p.ExitCode}", succeeded);
+                    : (false, "Elevated wake-source script finished items, process still exiting.", succeeded);
             }
             catch (Exception ex)
             {

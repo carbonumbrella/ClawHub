@@ -169,7 +169,8 @@ namespace ClawHub
                         uint curHz = DisplayEngine.GetCurrentRefreshHz();
                         uint targetHz = want60 ? 60u : 120u;
                         if (curHz != 0 && curHz != targetHz) DisplayEngine.SetRefreshHz(targetHz);
-                        if (snap.DetectedMode != expected || snap.LfcEnabled != Config.VrrExpectedLfc)
+                        bool lfcMismatch = expected != VrrMode.Off && snap.D3dOk && snap.LfcEnabled != Config.VrrExpectedLfc;
+                        if (snap.DetectedMode != expected || lfcMismatch)
                             ArcSyncEngine.Apply(expected, Config.VrrExpectedLfc);
                     }
                 }

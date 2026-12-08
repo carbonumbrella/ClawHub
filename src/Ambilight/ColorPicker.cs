@@ -130,7 +130,8 @@ namespace ClawHub
             Canvas.SetLeft(_svMark, _s * SvW - 7); Canvas.SetTop(_svMark, (1 - _v) * SvH - 7);
             Canvas.SetLeft(_hueMark, _h / 360 * SvW - 8); Canvas.SetTop(_hueMark, 1);
             _svMark.Stroke = _v > 0.55 && _s < 0.45 ? Brushes.Black : Brushes.White;
-            if (updateText)
+            if (updateText && !_hexBox.IsKeyboardFocusWithin &&
+                !string.Equals(_hexBox.Text, Hex, StringComparison.OrdinalIgnoreCase))
             {
                 _updating = true;
                 _hexBox.Text = Hex;

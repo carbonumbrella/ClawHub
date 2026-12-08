@@ -142,10 +142,12 @@ namespace ClawHub
 
         public void Pulse()
         {
+            if (!_run) return;
             int pct = _strength switch { 0 => 20, 2 => 60, _ => 35 };
             ushort speed = (ushort)(pct * 65535 / 100);
             lock (_motorLock)
             {
+                if (!_run) return;
                 SetMotors(speed, speed);
                 _motorDeadline = _clock.ElapsedMilliseconds + 12;
             }
@@ -472,6 +474,8 @@ namespace ClawHub
             _pulseSignal.Set();
             if (_hookThreadId != 0) PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             try { _hookThread.Join(300); } catch { }
+            try { _workThread.Join(200); } catch { }
+            try { _motorThread.Join(200); } catch { }
             try { timeEndPeriod(1); } catch { }
             SetMotors(0, 0);
         }

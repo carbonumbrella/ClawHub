@@ -285,22 +285,23 @@ procedure RemoveLegacyApps;
 var
   I, Code: Integer;
   ExePath, UninstExe, ElevatedCmd: string;
-  BackupOk: Boolean;
+  BackedUp: array[0..3] of Boolean;
 begin
   ElevatedCmd := '';
+
+  // Pass 1: Back up local configs, stop processes, and remove tasks (collect elevated fallback if needed)
   for I := 0 to 3 do
   begin
+    BackedUp[I] := False;
     if not (LegacyApps[I].Running or LegacyApps[I].HasTask or LegacyApps[I].Installed) then Continue;
 
-    // 1. Back up any local config files before stopping/uninstalling; skip removal on backup failure
     if LegacyApps[I].Name = 'kbdhaptic' then
-      BackupOk := BackupLegacyLocalConfigs(LegacyApps[I].Path1, 'kbdhaptic-local') and
-                  ((LegacyApps[I].Path2 = '') or BackupLegacyLocalConfigs(LegacyApps[I].Path2, 'kbdhaptic-programs'))
+      BackedUp[I] := BackupLegacyLocalConfigs(LegacyApps[I].Path1, 'kbdhaptic-local') and
+                     ((LegacyApps[I].Path2 = '') or BackupLegacyLocalConfigs(LegacyApps[I].Path2, 'kbdhaptic-programs'))
     else
-      BackupOk := BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
-    if not BackupOk then Continue;
+      BackedUp[I] := BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
+    if not BackedUp[I] then Continue;
 
-    // 2. Ask Inno-based utilities to quit gracefully (turns off Ambilight LEDs cleanly)
     if (LegacyApps[I].Name <> 'kbdhaptic') and DirExists(LegacyApps[I].Path1) then
     begin
       ExePath := LegacyApps[I].Path1 + '\' + LegacyApps[I].ProcName;
@@ -308,7 +309,6 @@ begin
         Exec(ExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
     end;
 
-    // 3. Kill any lingering process and delete scheduled logon task
     Exec('taskkill.exe', '/IM "' + LegacyApps[I].ProcName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Sleep(250);
     if ProcessRunning(LegacyApps[I].ProcName) then
@@ -324,13 +324,20 @@ begin
         ElevatedCmd := ElevatedCmd + 'schtasks /Delete /TN "' + LegacyApps[I].TaskName + '" /F';
       end;
     end;
+  end;
 
-    // 4. Run Inno uninstaller if registered
+  if ElevatedCmd <> '' then
+    ShellExec('runas', ExpandConstant('{sys}\cmd.exe'), '/c ' + ElevatedCmd, '', SW_HIDE, ewWaitUntilTerminated, Code);
+
+  // Pass 2: Now that processes are terminated, run uninstallers and clean directories/shortcuts
+  for I := 0 to 3 do
+  begin
+    if not BackedUp[I] then Continue;
+
     UninstExe := GetQuietUninstallExe(LegacyApps[I].UninstKey);
     if (UninstExe <> '') and FileExists(UninstExe) then
       Exec(UninstExe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
 
-    // 5. Clean up directories, shortcuts & Run keys if any remain
     if DirExists(LegacyApps[I].Path1) then DelTree(LegacyApps[I].Path1, True, True, True);
     if (LegacyApps[I].Path2 <> '') and DirExists(LegacyApps[I].Path2) then DelTree(LegacyApps[I].Path2, True, True, True);
     DeleteFile(ExpandConstant('{userdesktop}\' + LegacyApps[I].Name + '.lnk'));
@@ -339,9 +346,6 @@ begin
       DeleteFile(ExpandConstant('{userprograms}\Подсветка Claw.lnk'));
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', LegacyApps[I].Name);
   end;
-
-  if ElevatedCmd <> '' then
-    ShellExec('runas', ExpandConstant('{sys}\cmd.exe'), '/c ' + ElevatedCmd, '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function InitializeSetup: Boolean;
