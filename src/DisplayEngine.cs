@@ -239,6 +239,7 @@ namespace ClawHub
                 return (false, "Active internal display EDID not found.");
 
             // Validate existing backup or create a verified v2 backup before touching registry
+            bool createdBackupNow = false;
             if (File.Exists(EdidBackupPath))
             {
                 var (ok, _, isLegacyV1, err) = TryLoadBackup(devParams);
@@ -272,11 +273,16 @@ namespace ClawHub
                         DriverBlock1 = drvOv?.GetValue("1") is byte[] rb1 ? Convert.ToBase64String(rb1) : null
                     };
                     Directory.CreateDirectory(HubSettings.Dir);
-                    string tmpBackup = EdidBackupPath + ".tmp";
+                    string tmpBackup = EdidBackupPath + $".{Guid.NewGuid():N}.tmp";
                     File.WriteAllText(tmpBackup, JsonSerializer.Serialize(backup));
                     File.Move(tmpBackup, EdidBackupPath, true);
+                    createdBackupNow = true;
                     var (ok, _, _, err) = TryLoadBackup(devParams);
-                    if (!ok) return (false, err!);
+                    if (!ok)
+                    {
+                        try { File.Delete(EdidBackupPath); } catch { }
+                        return (false, err!);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -315,12 +321,19 @@ if ($driver) {
     if ($mod.Length -ge 256) { Set-ItemProperty -Path $ov2 -Name "1" -Value $mod[128..255] -Type Binary }
 }
 
-$gpu = Get-PnpDevice -Class Display -ErrorAction Stop | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
+$gpus = @(Get-PnpDevice -Class Display -ErrorAction Stop | Where-Object { $_.Status -eq "OK" })
+$gpu = $gpus | Where-Object { $_.InstanceId -like 'PCI\VEN_8086*' } | Select-Object -First 1
+if (-not $gpu) { $gpu = $gpus | Select-Object -First 1 }
 if (-not $gpu) { throw "Active display adapter not found" }
 pnputil /restart-device "$($gpu.InstanceId)" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)" }
 """;
-            return RunElevatedPowerShell(script, Lang.S("ResInstallOk"));
+            var res = RunElevatedPowerShell(script, Lang.S("ResInstallOk"));
+            if (!res.Ok && createdBackupNow)
+            {
+                try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
+            }
+            return res;
         }
 
         public static (bool Ok, string Message) RemoveCustomResolutions()
@@ -357,12 +370,14 @@ function Restore-Or-Remove($ovPath, [bool]$hadPrev, [string]$b0, [string]$b1) {
     }
 }
 
-Restore-Or-Remove $ov1 ${{(hadDev ? "$true" : "$false")}} "{{db0}}" "{{db1}}"
-if ("{{escDrv}}" -ne "" -and -not ${{(skipDriverBranch ? "$true" : "$false")}}) {
-    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE" ${{(hadDrv ? "$true" : "$false")}} "{{rb0}}" "{{rb1}}"
+Restore-Or-Remove $ov1 {{(hadDev ? "$true" : "$false")}} "{{db0}}" "{{db1}}"
+if ("{{escDrv}}" -ne "" -and -not {{(skipDriverBranch ? "$true" : "$false")}}) {
+    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE" {{(hadDrv ? "$true" : "$false")}} "{{rb0}}" "{{rb1}}"
 }
 
-$gpu = Get-PnpDevice -Class Display -ErrorAction Stop | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
+$gpus = @(Get-PnpDevice -Class Display -ErrorAction Stop | Where-Object { $_.Status -eq "OK" })
+$gpu = $gpus | Where-Object { $_.InstanceId -like 'PCI\VEN_8086*' } | Select-Object -First 1
+if (-not $gpu) { $gpu = $gpus | Select-Object -First 1 }
 if (-not $gpu) { throw "Active display adapter not found" }
 pnputil /restart-device "$($gpu.InstanceId)" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)" }
@@ -444,7 +459,7 @@ if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)
                 {
                     int err = Marshal.GetLastWin32Error();
                     string detail = err != 0 ? new Win32Exception(err).Message : "Primary monitor not found";
-                    Process.Start(new ProcessStartInfo("colorcpl.exe") { UseShellExecute = true });
+                    if (File.Exists(installedIcm)) UninstallColorProfileW(null, installedIcm, true);
                     return (false, detail);
                 }
                 return (true, Lang.S("ColorApplyOk"));
@@ -452,6 +467,10 @@ if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)
             catch (Exception ex)
             {
                 return (false, ex.Message);
+            }
+            finally
+            {
+                try { File.Delete(icm); } catch { }
             }
         }
 
@@ -488,9 +507,11 @@ if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)
 
         private static (bool Ok, string Message) RunElevatedPowerShell(string script, string successMsg)
         {
+            string? tmp = null;
+            bool stillRunning = false;
             try
             {
-                var tmp = Path.Combine(Path.GetTempPath(), $"clawhub_{Guid.NewGuid():N}.ps1");
+                tmp = Path.Combine(Path.GetTempPath(), $"clawhub_{Guid.NewGuid():N}.ps1");
                 File.WriteAllText(tmp, script);
                 var psi = new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{tmp}\"")
                 {
@@ -500,13 +521,16 @@ if ($LASTEXITCODE -ne 0) { throw "pnputil /restart-device failed ($LASTEXITCODE)
                 };
                 using var p = Process.Start(psi);
                 if (p == null) return (false, Lang.S("UacFail"));
-                if (!p.WaitForExit(30000)) return (false, Lang.S("TimeoutErr"));
-                try { File.Delete(tmp); } catch { }
+                if (!p.WaitForExit(30000)) { stillRunning = true; return (false, Lang.S("TimeoutErr")); }
                 return p.ExitCode == 0 ? (true, successMsg) : (false, Lang.F("ExitCodeErr", p.ExitCode));
             }
             catch (Exception ex)
             {
                 return (false, ex.Message);
+            }
+            finally
+            {
+                if (!stillRunning && tmp != null) { try { File.Delete(tmp); } catch { } }
             }
         }
     }

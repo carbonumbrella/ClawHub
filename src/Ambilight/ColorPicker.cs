@@ -14,6 +14,7 @@ namespace ClawHub
     public sealed class ColorPicker : Grid
     {
         public event Action<string>? ColorChanged;
+        public event Action<string>? ColorCommitted;
 
         static readonly string[] Presets = { AmbilightSettings.JoyConBlue, AmbilightSettings.JoyConRed, "#E6FF00", "#FF3278", "#1EDC00",
             "#FF9500", "#AF52DE", "#3E7BFA", "#FFFFFF" };  // Joy-Con neon blue/red/yellow/pink/green + basics
@@ -49,8 +50,8 @@ namespace ClawHub
             _hexBox.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
             _chip.SetResourceReference(Border.BorderBrushProperty, "Border");
             _hexBox.Template = RoundBoxTemplate();
-            _chip.MouseLeftButtonUp += (_, _) => { _popup.PlacementTarget = _chip; _popup.IsOpen = true; };
-            _hexBox.TextChanged += (_, _) => { if (!_updating && TryParse(_hexBox.Text, out var c)) SetFromColor(c, true, false); };
+            _chip.MouseLeftButtonDown += (_, e) => { e.Handled = true; _popup.PlacementTarget = _chip; _popup.IsOpen = !_popup.IsOpen; };
+            _hexBox.TextChanged += (_, _) => { if (!_updating && TryParse(_hexBox.Text, out var c)) { SetFromColor(c, true, false); ColorCommitted?.Invoke(Hex); } };
             _hexBox.LostFocus += (_, _) => _hexBox.Text = Hex;
             _popup.Child = BuildPopup();
         }
@@ -79,7 +80,7 @@ namespace ClawHub
             void PickSv(Point p) { _s = Math.Clamp(p.X / SvW, 0, 1); _v = 1 - Math.Clamp(p.Y / SvH, 0, 1); FromHsv(); }
             sv.MouseLeftButtonDown += (_, e) => { sv.CaptureMouse(); PickSv(e.GetPosition(sv)); };
             sv.MouseMove += (_, e) => { if (sv.IsMouseCaptured) PickSv(e.GetPosition(sv)); };
-            sv.MouseLeftButtonUp += (_, _) => sv.ReleaseMouseCapture();
+            sv.MouseLeftButtonUp += (_, _) => { sv.ReleaseMouseCapture(); ColorCommitted?.Invoke(Hex); };
             stack.Children.Add(sv);
 
             // hue strip
@@ -93,7 +94,7 @@ namespace ClawHub
             void PickHue(Point p) { _h = Math.Clamp(p.X / SvW, 0, 0.9999) * 360; FromHsv(); }
             hue.MouseLeftButtonDown += (_, e) => { hue.CaptureMouse(); PickHue(e.GetPosition(hue)); };
             hue.MouseMove += (_, e) => { if (hue.IsMouseCaptured) PickHue(e.GetPosition(hue)); };
-            hue.MouseLeftButtonUp += (_, _) => hue.ReleaseMouseCapture();
+            hue.MouseLeftButtonUp += (_, _) => { hue.ReleaseMouseCapture(); ColorCommitted?.Invoke(Hex); };
             stack.Children.Add(hue);
 
             // quick presets
@@ -104,7 +105,7 @@ namespace ClawHub
                 var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 3, 0),
                     Background = new SolidColorBrush(c), Cursor = Cursors.Hand, ToolTip = hex, BorderThickness = new Thickness(1) };
                 dot.SetResourceReference(Border.BorderBrushProperty, "Border");
-                dot.MouseLeftButtonUp += (_, _) => SetFromColor(c, true, true);
+                dot.MouseLeftButtonUp += (_, _) => { SetFromColor(c, true, true); ColorCommitted?.Invoke(Hex); };
                 presets.Children.Add(dot);
             }
             stack.Children.Add(presets);

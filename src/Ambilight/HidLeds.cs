@@ -71,15 +71,22 @@ namespace ClawHub
         public bool Write(ReadOnlySpan<byte> rgb, int brightness)
         {
             if ((_h == null || _h.IsInvalid) && !Open()) return false;
-            foreach (byte[] block in Blocks(rgb, brightness))
+            byte[][] blocks = Blocks(rgb, brightness);
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                if (!WriteFile(_h!, block, block.Length, out _, IntPtr.Zero))
+                bool failed = false;
+                foreach (byte[] block in blocks)
                 {
-                    if (!Open()) return false; // device re-enumerated (sleep, USB reset): reopen once
-                    if (!WriteFile(_h!, block, block.Length, out _, IntPtr.Zero)) return false;
+                    if (!WriteFile(_h!, block, block.Length, out _, IntPtr.Zero))
+                    {
+                        failed = true;
+                        break;
+                    }
                 }
+                if (!failed) return true;
+                if (attempt == 0 && !Open()) return false;
             }
-            return true;
+            return false;
         }
 
         public void Off() => Write(new byte[LedCount * 3], 0);

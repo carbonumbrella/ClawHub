@@ -152,7 +152,14 @@ namespace ClawHub
 
                     Thread.Sleep(250);
                     var snap = Query();
-                    return (snap.ControlLibOk && snap.D3dOk, snap.Error, snap);
+                    bool modeOk = snap.ControlLibOk && snap.DetectedMode == mode;
+                    bool lfcOk = mode == VrrMode.Off || !snap.D3dOk || snap.LfcEnabled == lfcEnabled;
+                    if (modeOk && lfcOk)
+                        return (true, snap.Error, snap);
+
+                    lastErr = snap.Error ?? "VRR mode or LFC did not take effect.";
+                    if (attempt < maxAttempts) { Thread.Sleep(retryDelayMs); continue; }
+                    return (false, lastErr, snap);
                 }
                 catch (Exception ex)
                 {

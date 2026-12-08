@@ -215,6 +215,7 @@ end;
 function GetQuietUninstallExe(const KeyName: string): string;
 var
   SubKey, Raw: string;
+  P: Integer;
 begin
   Result := '';
   if KeyName = '' then Exit;
@@ -232,7 +233,13 @@ begin
       Result := Raw;
   end
   else
-    Result := Raw;
+  begin
+    P := Pos('.exe ', Lowercase(Raw));
+    if P > 0 then
+      Result := Copy(Raw, 1, P + 3)
+    else
+      Result := Raw;
+  end;
 end;
 
 function BackupLegacyLocalConfigs(const AppDir, SubName: string): Boolean;
@@ -304,6 +311,11 @@ begin
     // 3. Kill any lingering process and delete scheduled logon task
     Exec('taskkill.exe', '/IM "' + LegacyApps[I].ProcName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Sleep(250);
+    if ProcessRunning(LegacyApps[I].ProcName) then
+    begin
+      if ElevatedCmd <> '' then ElevatedCmd := ElevatedCmd + ' & ';
+      ElevatedCmd := ElevatedCmd + 'taskkill /IM "' + LegacyApps[I].ProcName + '" /F';
+    end;
     if not Exec('schtasks.exe', '/Delete /TN "' + LegacyApps[I].TaskName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     begin
       if TaskExists(LegacyApps[I].TaskName) then

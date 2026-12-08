@@ -13,6 +13,7 @@ namespace ClawHub
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClawHub");
         public static readonly string FilePath = Path.Combine(Dir, "settings.json");
         public static event Action? Saved;
+        private static readonly object _ioLock = new();
 
         public string Language { get; set; } = "auto";
         public ThemePreference ThemeMode { get; set; } = ThemePreference.Auto;
@@ -46,25 +47,41 @@ namespace ClawHub
 
         public static HubSettings Load()
         {
-            try
+            lock (_ioLock)
             {
-                if (File.Exists(FilePath))
+                if (!File.Exists(FilePath)) return Normalize(new HubSettings());
+                for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    var s = JsonSerializer.Deserialize<HubSettings>(File.ReadAllText(FilePath), Json) ?? new HubSettings();
-                    return Normalize(s);
+                    try
+                    {
+                        using var fs = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var sr = new StreamReader(fs);
+                        var s = JsonSerializer.Deserialize<HubSettings>(sr.ReadToEnd(), Json) ?? new HubSettings();
+                        return Normalize(s);
+                    }
+                    catch (IOException) when (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(50);
+                    }
+                    catch
+                    {
+                        break;
+                    }
                 }
+                return Normalize(new HubSettings());
             }
-            catch { }
-            return Normalize(new HubSettings());
         }
 
         public void Save()
         {
-            Saved?.Invoke();
-            Directory.CreateDirectory(Dir);
-            string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-            File.Move(tmp, FilePath, true);
+            lock (_ioLock)
+            {
+                Saved?.Invoke();
+                Directory.CreateDirectory(Dir);
+                string tmp = $"{FilePath}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+                File.Move(tmp, FilePath, true);
+            }
         }
 
         static HubSettings Normalize(HubSettings s)

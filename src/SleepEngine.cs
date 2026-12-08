@@ -168,25 +168,38 @@ namespace ClawHub
             return SleepProfile.Custom;
         }
 
+        private static readonly object _cfgLock = new();
+
         public static AppConfig LoadConfig()
         {
-            try
+            lock (_cfgLock)
             {
                 if (!File.Exists(ConfigPath)) return new AppConfig();
-                using var ms = new MemoryStream(File.ReadAllBytes(ConfigPath));
-                var ser = new DataContractJsonSerializer(typeof(AppConfig));
-                var cfg = ser.ReadObject(ms) as AppConfig;
-                if (cfg == null) return new AppConfig();
-                cfg.Language = Lang.Normalize(cfg.Language);
-                cfg.Settings ??= Preset(SleepProfile.Portable);
-                cfg.IgnoredWakeSources ??= new List<string>();
-                cfg.DisabledWakeSources ??= new List<WakeSourceItem>();
-                cfg.PendingWakeOps ??= new List<PendingWakeOp>();
-                ReconcilePendingWakeOps(cfg);
-                return cfg;
-            }
-            catch
-            {
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    try
+                    {
+                        using var fs = new FileStream(ConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        var ser = new DataContractJsonSerializer(typeof(AppConfig));
+                        var cfg = ser.ReadObject(fs) as AppConfig;
+                        if (cfg == null) return new AppConfig();
+                        cfg.Language = Lang.Normalize(cfg.Language);
+                        cfg.Settings ??= Preset(SleepProfile.Portable);
+                        cfg.IgnoredWakeSources ??= new List<string>();
+                        cfg.DisabledWakeSources ??= new List<WakeSourceItem>();
+                        cfg.PendingWakeOps ??= new List<PendingWakeOp>();
+                        ReconcilePendingWakeOps(cfg);
+                        return cfg;
+                    }
+                    catch (IOException) when (attempt < 2)
+                    {
+                        System.Threading.Thread.Sleep(50);
+                    }
+                    catch
+                    {
+                        break;
+                    }
+                }
                 return new AppConfig();
             }
         }
@@ -196,21 +209,24 @@ namespace ClawHub
         public static bool TrySaveConfig(AppConfig cfg, out string? error)
         {
             error = null;
-            try
+            lock (_cfgLock)
             {
-                Directory.CreateDirectory(ConfigDir);
-                using var ms = new MemoryStream();
-                var ser = new DataContractJsonSerializer(typeof(AppConfig));
-                ser.WriteObject(ms, cfg);
-                string tmp = ConfigPath + ".tmp";
-                File.WriteAllBytes(tmp, ms.ToArray());
-                File.Move(tmp, ConfigPath, true);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                return false;
+                try
+                {
+                    Directory.CreateDirectory(ConfigDir);
+                    using var ms = new MemoryStream();
+                    var ser = new DataContractJsonSerializer(typeof(AppConfig));
+                    ser.WriteObject(ms, cfg);
+                    string tmp = $"{ConfigPath}.{Guid.NewGuid():N}.tmp";
+                    File.WriteAllBytes(tmp, ms.ToArray());
+                    File.Move(tmp, ConfigPath, true);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    return false;
+                }
             }
         }
 
@@ -242,12 +258,13 @@ namespace ClawHub
                 var btnText = RunPowerCfg($"/qh SCHEME_CURRENT {SubButtons}");
 
                 var live = new SleepSettings();
-                ReadAcDc(sleepText, GuidStandbyIdle, out int acS, out int dcS);
-                ReadAcDc(sleepText, GuidHibernateIdle, out int acH, out int dcH);
-                ReadAcDc(sleepText, GuidRtcWake, out int acR, out _);
-                ReadAcDc(sleepText, GuidHybridSleep, out int acHyb, out _);
-                ReadAcDc(noneText, GuidConnectivity, out int acC, out int dcC);
-                ReadAcDc(btnText, GuidPowerButton, out int acB, out _);
+                bool okAll =
+                    TryReadAcDc(sleepText, GuidStandbyIdle, out int acS, out int dcS) &
+                    TryReadAcDc(sleepText, GuidHibernateIdle, out int acH, out int dcH) &
+                    TryReadAcDc(sleepText, GuidRtcWake, out int acR, out _) &
+                    TryReadAcDc(sleepText, GuidHybridSleep, out int acHyb, out _) &
+                    TryReadAcDc(noneText, GuidConnectivity, out int acC, out int dcC) &
+                    TryReadAcDc(btnText, GuidPowerButton, out int acB, out _);
 
                 live.AcSleepSec = acS;
                 live.DcSleepSec = dcS;
@@ -260,7 +277,8 @@ namespace ClawHub
 
                 snap.Live = live;
                 snap.DetectedProfile = DetectProfile(live);
-                snap.Ok = true;
+                snap.Ok = okAll;
+                if (!okAll) snap.Error = "Failed to parse one or more power scheme values.";
             }
             catch (Exception ex)
             {
@@ -785,6 +803,7 @@ namespace ClawHub
             }
             catch { }
 
+            res.UnwantedWakes24h.Sort((a, b) => b.Timestamp.CompareTo(a.Timestamp));
             return res;
         }
 

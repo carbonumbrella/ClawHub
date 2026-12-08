@@ -33,8 +33,10 @@ namespace ClawHub
             _renderOnly = renderOnly;
             InitializeComponent();
             BuildLedPreview();
-            PickLeftCtrl.ColorChanged += hex => { if (_loading || _renderOnly) return; Cfg.Ambilight.StaticLeft = hex; AmbChanged(this, new RoutedEventArgs()); };
-            PickRightCtrl.ColorChanged += hex => { if (_loading || _renderOnly) return; if (Cfg.Ambilight.Mode == LightMode.Buttons) Cfg.Ambilight.ButtonsColor = hex; else Cfg.Ambilight.StaticRight = hex; AmbChanged(this, new RoutedEventArgs()); };
+            PickLeftCtrl.ColorChanged += hex => { if (_loading || _renderOnly) return; Cfg.Ambilight.StaticLeft = hex; ApplyAmbilightLive(save: false); };
+            PickLeftCtrl.ColorCommitted += hex => { if (_loading || _renderOnly) return; Cfg.Ambilight.StaticLeft = hex; ApplyAmbilightLive(save: true); };
+            PickRightCtrl.ColorChanged += hex => { if (_loading || _renderOnly) return; if (Cfg.Ambilight.Mode == LightMode.Buttons) Cfg.Ambilight.ButtonsColor = hex; else Cfg.Ambilight.StaticRight = hex; ApplyAmbilightLive(save: false); };
+            PickRightCtrl.ColorCommitted += hex => { if (_loading || _renderOnly) return; if (Cfg.Ambilight.Mode == LightMode.Buttons) Cfg.Ambilight.ButtonsColor = hex; else Cfg.Ambilight.StaticRight = hex; ApplyAmbilightLive(save: true); };
             Closing += (_, e) => { if (!_renderOnly) ((App)Application.Current).HandleWindowClosing(e); };
 
             if (!_renderOnly)
@@ -330,13 +332,14 @@ namespace ClawHub
         private void BtnColorRestore_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.RestoreColorProfile()); RefreshDisplayStatus(); }
 
         // ---- TAB 1: Sleep & Power ----
-        private void RefreshSleepStatus()
+        private bool RefreshSleepStatus()
         {
             _loading = true;
             try
             {
                 _sleepCfg = SleepEngine.LoadConfig();
                 var snap = SleepEngine.Query(_sleepCfg);
+                if (!snap.Ok) return false;
                 _sleepLive = snap.Live;
                 _wakeItems = snap.WakeSources;
 
@@ -392,8 +395,9 @@ namespace ClawHub
                 {
                     TxtWakeSources.Text = string.Join(", ", _wakeItems.Select(w => w.DisplayName));
                 }
+                return true;
             }
-            catch { }
+            catch { return false; }
             finally { _loading = false; }
         }
 
@@ -562,9 +566,11 @@ namespace ClawHub
                 _loading = prev;
                 Cfg.Save();
 
-                RefreshSleepStatus();
-                _sleepCfg.Settings = _sleepLive.Clone();
-                SleepEngine.SaveConfig(_sleepCfg);
+                if (RefreshSleepStatus())
+                {
+                    _sleepCfg.Settings = _sleepLive.Clone();
+                    SleepEngine.SaveConfig(_sleepCfg);
+                }
             }
             catch (Exception ex)
             {
@@ -604,7 +610,9 @@ namespace ClawHub
             AmbChanged(sender, e);
         }
 
-        private void AmbChanged(object sender, RoutedEventArgs e)
+        private void AmbChanged(object sender, RoutedEventArgs e) => ApplyAmbilightLive(save: true);
+
+        private void ApplyAmbilightLive(bool save)
         {
             if (_loading || _renderOnly) return;
             var a = Cfg.Ambilight;
@@ -622,7 +630,7 @@ namespace ClawHub
                 : AmbBatOff.IsChecked == true ? BatteryPolicy.Off
                 : BatteryPolicy.Eco;
             a.Clamp();
-            Cfg.Save();
+            if (save) Cfg.Save();
             if (AppRef.Ambilight != null) AppRef.Ambilight.Settings = a.Clone();
             UpdateAmbilightColorButtons();
         }
@@ -686,7 +694,14 @@ namespace ClawHub
         {
             if (_loading || _renderOnly) return;
             if (sender == ChkAutoRotate && ChkAutoRotate.IsChecked == true && !InputEngine.IsAutoRotateProvisioned())
-                InputEngine.ProvisionAutoRotateElevated();
+            {
+                if (!InputEngine.ProvisionAutoRotateElevated())
+                {
+                    _loading = true;
+                    ChkAutoRotate.IsChecked = false;
+                    _loading = false;
+                }
+            }
             Cfg.HapticsEnabled = ChkHaptics.IsChecked == true;
             PnlHapticStrength.IsEnabled = Cfg.HapticsEnabled;
             Cfg.ExplorerNavEnabled = ChkExplorerNav.IsChecked == true;

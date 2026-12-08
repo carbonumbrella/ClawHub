@@ -207,6 +207,8 @@ namespace ClawHub
                 try
                 {
                     var k = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+                    if (k.dwExtraInfo == ClawHubExtraInfo)
+                        return CallNextHookEx(_hook, nCode, wParam, lParam);
                     if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN)
                     {
                         bool injected = (k.flags & LLKHF_INJECTED) != 0;
@@ -447,13 +449,20 @@ namespace ClawHub
             return ChangeDisplaySettingsEx(dev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero) == 0;
         }
 
-        private static void Tap(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); }
+        private static readonly UIntPtr ClawHubExtraInfo = new(0x434C4157);
+
+        private static void Tap(byte vk)
+        {
+            keybd_event(vk, 0, 0, ClawHubExtraInfo);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, ClawHubExtraInfo);
+        }
+
         private static void TapWith(byte mod, byte vk)
         {
-            keybd_event(mod, 0, 0, UIntPtr.Zero);
-            keybd_event(vk, 0, 0, UIntPtr.Zero);
-            keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event(mod, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(mod, 0, 0, ClawHubExtraInfo);
+            keybd_event(vk, 0, 0, ClawHubExtraInfo);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, ClawHubExtraInfo);
+            keybd_event(mod, 0, KEYEVENTF_KEYUP, ClawHubExtraInfo);
         }
 
         public void Dispose()
