@@ -233,6 +233,7 @@ namespace ClawHub
                 Vrr48.IsEnabled = snap.ControlLibOk;
                 Vrr60.IsEnabled = snap.ControlLibOk;
                 VrrOff.IsEnabled = snap.ControlLibOk;
+                VrrOff60.IsEnabled = snap.ControlLibOk;
                 ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode != VrrMode.Off;
             }
             catch (Exception ex)
@@ -274,21 +275,28 @@ namespace ClawHub
                 : VrrMode.Off;
             bool lfc = ChkLfc.IsChecked == true;
 
+            var (ok, msg, _) = ArcSyncEngine.Apply(mode, lfc);
+            if (!ok)
+            {
+                if (!string.IsNullOrEmpty(msg)) ShowResult((false, msg));
+                RefreshDisplayStatus();
+                return;
+            }
+
             uint targetHz = off60 ? 60u : 120u;
             uint curHz = DisplayEngine.GetCurrentRefreshHz();
-            if (curHz != 0 && curHz != targetHz) DisplayEngine.SetRefreshHz(targetHz);
+            if (curHz != 0 && curHz != targetHz && !DisplayEngine.SetRefreshHz(targetHz))
+            {
+                ShowResult((false, Lang.IsRu
+                    ? $"Не удалось переключить частоту обновления на {targetHz} Гц."
+                    : $"Failed to switch refresh rate to {targetHz} Hz."));
+                RefreshDisplayStatus();
+                return;
+            }
 
-            var (ok, msg, _) = ArcSyncEngine.Apply(mode, lfc);
-            if (ok)
-            {
-                Cfg.VrrExpectedMode = off60 ? "off60" : mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
-                Cfg.VrrExpectedLfc = lfc;
-                Cfg.Save();
-            }
-            else if (!string.IsNullOrEmpty(msg))
-            {
-                ShowResult((false, msg));
-            }
+            Cfg.VrrExpectedMode = off60 ? "off60" : mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
+            Cfg.VrrExpectedLfc = lfc;
+            Cfg.Save();
             RefreshDisplayStatus();
         }
 
@@ -391,8 +399,33 @@ namespace ClawHub
             bool dc = PwrSrcDc.IsChecked == true;
             int slp = dc ? _sleepLive.DcSleepSec : _sleepLive.AcSleepSec;
             int hib = dc ? _sleepLive.DcHibSec : _sleepLive.AcHibSec;
-            (slp switch { 300 => Slp5, 600 => Slp10, 1800 => Slp30, _ => SlpOff }).IsChecked = true;
-            (hib switch { 600 => Hib10, 1800 => Hib30, 3600 => Hib1h, 7200 => Hib2h, 10800 => Hib3h, _ => HibOff }).IsChecked = true;
+
+            RadioButton? slpBtn = slp switch { 0 => SlpOff, 300 => Slp5, 600 => Slp10, 1800 => Slp30, _ => null };
+            foreach (var b in new[] { SlpOff, Slp5, Slp10, Slp30 }) b.IsChecked = b == slpBtn;
+
+            RadioButton? hibBtn = hib switch { 0 => HibOff, 600 => Hib10, 1800 => Hib30, 3600 => Hib1h, 7200 => Hib2h, 10800 => Hib3h, _ => null };
+            foreach (var b in new[] { HibOff, Hib10, Hib30, Hib1h, Hib2h, Hib3h }) b.IsChecked = b == hibBtn;
+
+            if (slpBtn == null || hibBtn == null)
+            {
+                var parts = new List<string>();
+                if (slpBtn == null) parts.Add((Lang.IsRu ? "сон: " : "sleep: ") + FormatDuration(slp));
+                if (hibBtn == null) parts.Add((Lang.IsRu ? "гибернация: " : "hibernate: ") + FormatDuration(hib));
+                TxtTimerCustom.Text = (Lang.IsRu ? "Фактический таймер Windows: " : "Current Windows timer: ") + string.Join(", ", parts);
+                TxtTimerCustom.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TxtTimerCustom.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private static string FormatDuration(int sec)
+        {
+            if (sec <= 0) return Lang.S("Off");
+            if (sec % 3600 == 0) return Lang.IsRu ? $"{sec / 3600} ч" : $"{sec / 3600}h";
+            if (sec >= 60) return Lang.IsRu ? $"{sec / 60} м" : $"{sec / 60}m";
+            return Lang.IsRu ? $"{sec} с" : $"{sec}s";
         }
 
         private void PwrSrc_Changed(object sender, RoutedEventArgs e)
@@ -491,16 +524,36 @@ namespace ClawHub
 
         private void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
         {
+            if (MessageBox.Show(Lang.S("SleepResetConfirm"), "ClawHub", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+
             try
             {
                 using var p = Process.Start(new ProcessStartInfo("powercfg.exe", "/restoredefaultschemes")
                 {
                     UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
                 });
-                p?.WaitForExit(10000);
+                if (p == null || !p.WaitForExit(10000) || p.ExitCode != 0)
+                {
+                    MessageBox.Show(Lang.F("ExitCodeErr", p?.ExitCode ?? -1), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                Cfg.SleepCheckOnLogon = false;
+                bool prev = _loading;
+                _loading = true;
+                ChkSleepCheckLogon.IsChecked = false;
+                _loading = prev;
+                Cfg.Save();
+
+                RefreshSleepStatus();
+                _sleepCfg.Settings = _sleepLive.Clone();
+                SleepEngine.SaveConfig(_sleepCfg);
             }
-            catch { }
-            RefreshSleepStatus();
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         // ---- TAB 2: Ambilight ----
@@ -590,15 +643,20 @@ namespace ClawHub
                 byte b = (byte)Math.Clamp((int)eng.Current[i * 3 + 2], 0, 255);
                 if (_ledBrushes[i] != null) _ledBrushes[i].Color = Color.FromRgb(r, g, b);
             }
+            bool staticMode = eng.Settings.Mode is LightMode.Static or LightMode.Buttons;
             TxtAmbStatus.Text = eng.Status switch
             {
                 EngineStatus.Off => Lang.IsRu ? "Статус: выключена" : "Status: off",
                 EngineStatus.PausedLocked => Lang.IsRu ? "Пауза: экран заблокирован" : "Paused: locked",
                 EngineStatus.PausedScreenOff => Lang.IsRu ? "Пауза: экран погашен" : "Paused: screen off",
                 EngineStatus.OffOnBattery => Lang.IsRu ? "Выключена (питание от батареи)" : "Off (on battery)",
-                EngineStatus.EcoOnBattery => Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)",
+                EngineStatus.EcoOnBattery => staticMode
+                    ? (Lang.IsRu ? "Работает: статическая подсветка (от батареи)" : "Running: static lighting (on battery)")
+                    : (Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)"),
                 EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание захвата экрана..." : "Waiting for screen capture...",
                 EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw не найден" : "MSI Claw controller not found",
+                _ when eng.Settings.Mode == LightMode.Buttons => Lang.IsRu ? "Работает: подсветка кнопок ABXY" : "Running: ABXY button lighting",
+                _ when eng.Settings.Mode == LightMode.Static => Lang.IsRu ? "Работает: статический цвет" : "Running: static color",
                 _ => Lang.IsRu ? "Работает: захват экрана и подсветка" : "Running: screen capture & lighting"
             };
         }

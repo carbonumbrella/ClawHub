@@ -26,12 +26,12 @@
 
   <Style x:Key="Switch" TargetType="CheckBox">
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <Grid Width="46" Height="26">
-            <Border x:Name="Track" CornerRadius="13" Background="{DynamicResource Ghost}"/>
+            <Border x:Name="Track" CornerRadius="13" Background="{DynamicResource Ghost}" BorderThickness="1.5" BorderBrush="Transparent"/>
             <Ellipse x:Name="Knob" Width="20" Height="20" Fill="White" HorizontalAlignment="Left" Margin="3,0">
               <Ellipse.Effect>
                 <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.3"/>
@@ -42,6 +42,9 @@
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}"/>
               <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Fg}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.4"/>
@@ -61,18 +64,21 @@
 
   <Style x:Key="Flat" TargetType="Button">
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Background" Value="{DynamicResource Ghost}"/>
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
     <Setter Property="Height" Value="36"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" Padding="14,0">
+          <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" Padding="14,0" BorderThickness="1.5" BorderBrush="Transparent">
             <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" FontWeight="SemiBold"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="B" Property="Opacity" Value="0.85"/>
             </Trigger>
@@ -92,15 +98,18 @@
     <Setter Property="Width" Value="30"/>
     <Setter Property="Height" Value="30"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="B" CornerRadius="15" Background="{DynamicResource Ghost}">
+          <Border x:Name="B" CornerRadius="15" Background="{DynamicResource Ghost}" BorderThickness="1.5" BorderBrush="Transparent">
             <TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
                        HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Fg}"/>
           </Border>
           <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="B" Property="Opacity" Value="0.7"/>
             </Trigger>
@@ -114,13 +123,17 @@
     <Setter Property="Width" Value="22"/>
     <Setter Property="Height" Value="22"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Border x:Name="B" CornerRadius="11" Background="{TemplateBinding Background}"
                   BorderBrush="{DynamicResource Border}" BorderThickness="1.5"/>
           <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="B" Property="BorderThickness" Value="2"/>
+            </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="B" Property="Opacity" Value="0.8"/>
             </Trigger>
@@ -140,18 +153,21 @@
     <Setter Property="Padding" Value="4,0"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="RadioButton">
-          <Border x:Name="B" CornerRadius="8" Background="#01000000" Padding="{TemplateBinding Padding}" Height="28" Margin="2">
+          <Border x:Name="B" CornerRadius="8" Background="#01000000" Padding="{TemplateBinding Padding}" Height="28" Margin="2" BorderThickness="1.5" BorderBrush="Transparent">
             <TextBlock Text="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center"
                        FontWeight="SemiBold" Foreground="{TemplateBinding Foreground}"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="B" Property="Background" Value="{DynamicResource Card}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter Property="Opacity" Value="0.4"/>
@@ -163,7 +179,7 @@
   </Style>
   <Style TargetType="Slider">
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="IsMoveToPointEnabled" Value="True"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Height" Value="24"/>
@@ -206,6 +222,10 @@
                           <Setter TargetName="Dot" Property="Stroke" Value="{DynamicResource Accent}"/>
                           <Setter TargetName="Dot" Property="StrokeThickness" Value="2"/>
                         </Trigger>
+                        <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                          <Setter TargetName="Dot" Property="Stroke" Value="{DynamicResource Accent}"/>
+                          <Setter TargetName="Dot" Property="StrokeThickness" Value="2"/>
+                        </DataTrigger>
                       </ControlTemplate.Triggers>
                     </ControlTemplate>
                   </Thumb.Template>

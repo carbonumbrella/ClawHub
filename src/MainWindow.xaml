@@ -226,6 +226,7 @@
                                             <RadioButton x:Name="Hib3h" Content="{DynamicResource Str_H3}" Tag="10800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
+                                    <TextBlock x:Name="TxtTimerCustom" Visibility="Collapsed" Foreground="{DynamicResource Accent}" FontSize="11" TextWrapping="Wrap" Margin="2,8,0,0"/>
                                     <StackPanel x:Name="PnlEnableHibernate" Visibility="Collapsed" Margin="0,10,0,0">
                                         <TextBlock Text="{DynamicResource Str_HibDisabledHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                         <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" HorizontalAlignment="Left"/>

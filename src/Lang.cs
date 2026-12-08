@@ -142,7 +142,10 @@ namespace ClawHub
             ["TipWakeSrc"] = ("Показывает устройства и задачи, которым разрешено будить консоль из сна. Кнопка «Отключить» забирает это право, а «Вернуть права» восстанавливает его для отключённых ранее.", "Lists devices and tasks allowed to wake the console from sleep. Disable revokes wake permission; Restore grants it back to previously disabled items."),
             ["BtnWakeDisable"] = ("Отключить", "Disable"),
             ["BtnWakeRestore"] = ("Вернуть права", "Restore"),
-            ["BtnSleepReset"] = ("Вернуть стандартную схему питания", "Restore default power plan"),
+            ["BtnSleepReset"] = ("Сбросить схемы питания Windows", "Reset Windows power schemes"),
+            ["SleepResetConfirm"] = (
+                "Будут сброшены все схемы питания Windows к заводским настройкам (пользовательские схемы могут быть удалены), а проверка сна при входе в систему будет отключена.\n\nПродолжить?",
+                "This will reset all Windows power schemes to factory defaults (custom plans may be deleted) and disable sleep restoration at logon.\n\nContinue?"),
 
             // Tab 2: Ambilight
             ["SecAmbState"] = ("ПОДСВЕТКА КОНТРОЛЛЕРА", "CONTROLLER BACKLIGHT"),
