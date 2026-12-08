@@ -235,6 +235,34 @@ begin
     Result := Raw;
 end;
 
+procedure BackupLegacyLocalConfigs(const AppDir, AppName: string);
+var
+  BackupDir: string;
+  R: TFindRec;
+begin
+  if not DirExists(AppDir) then Exit;
+  BackupDir := ExpandConstant('{userappdata}\ClawHub\legacy-backup\' + AppName);
+  if FindFirst(AppDir + '\*', R) then
+  begin
+    try
+      repeat
+        if (R.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        begin
+          if (CompareText(ExtractFileExt(R.Name), '.ini') = 0) or
+             (CompareText(ExtractFileExt(R.Name), '.json') = 0) or
+             (CompareText(ExtractFileExt(R.Name), '.cfg') = 0) then
+          begin
+            ForceDirectories(BackupDir);
+            CopyFile(AppDir + '\' + R.Name, BackupDir + '\' + R.Name, False);
+          end;
+        end;
+      until not FindNext(R);
+    finally
+      FindClose(R);
+    end;
+  end;
+end;
+
 procedure RemoveLegacyApps;
 var
   I, Code: Integer;
@@ -265,12 +293,17 @@ begin
       end;
     end;
 
-    // 3. Run Inno uninstaller if registered
+    // 3. Back up any local config files before uninstalling
+    BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
+    if LegacyApps[I].Path2 <> '' then
+      BackupLegacyLocalConfigs(LegacyApps[I].Path2, LegacyApps[I].Name);
+
+    // 4. Run Inno uninstaller if registered
     UninstExe := GetQuietUninstallExe(LegacyApps[I].UninstKey);
     if (UninstExe <> '') and FileExists(UninstExe) then
       Exec(UninstExe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
 
-    // 4. Clean up directories, shortcuts & Run keys if any remain
+    // 5. Clean up directories, shortcuts & Run keys if any remain
     if DirExists(LegacyApps[I].Path1) then DelTree(LegacyApps[I].Path1, True, True, True);
     if (LegacyApps[I].Path2 <> '') and DirExists(LegacyApps[I].Path2) then DelTree(LegacyApps[I].Path2, True, True, True);
     DeleteFile(ExpandConstant('{userdesktop}\' + LegacyApps[I].Name + '.lnk'));
@@ -351,6 +384,6 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssInstall) and RemoveLegacyOnInstall then
+  if (CurStep = ssPostInstall) and RemoveLegacyOnInstall then
     RemoveLegacyApps;
 end;

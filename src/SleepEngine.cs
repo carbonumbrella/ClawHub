@@ -295,30 +295,48 @@ namespace ClawHub
                     if (!hibOk) return (false, hibErr);
                 }
 
-                var cmds = new[]
+                var prev = Query(new AppConfig()).Live;
+                int prevAcVideo = prev.AcSleepSec, prevDcVideo = prev.DcSleepSec;
+                try
                 {
-                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.AcSleepSec}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.DcSleepSec}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.AcSleepSec}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.DcSleepSec}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.AcHibSec}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.DcHibSec}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}",
-                    $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}",
-                    $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}",
-                    "/setactive SCHEME_CURRENT"
+                    var vText = RunPowerCfg($"/qh SCHEME_CURRENT {SubVideo}");
+                    ReadAcDc(vText, GuidVideoIdle, out prevAcVideo, out prevDcVideo);
+                }
+                catch { }
+
+                var steps = new (string ApplyArgs, string RollbackArgs)[]
+                {
+                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.AcSleepSec}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {prev.AcSleepSec}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.DcSleepSec}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {prev.DcSleepSec}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.AcSleepSec}", $"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {prevAcVideo}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.DcSleepSec}", $"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {prevDcVideo}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.AcHibSec}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {prev.AcHibSec}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.DcHibSec}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {prev.DcHibSec}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}", $"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {prev.ButtonAction}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}", $"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {prev.ButtonAction}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}", $"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {prev.Connectivity}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}", $"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {prev.Connectivity}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {prev.RtcWake}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {prev.RtcWake}"),
+                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {prev.HybridSleep}"),
+                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {prev.HybridSleep}"),
+                    ("/setactive SCHEME_CURRENT", "/setactive SCHEME_CURRENT")
                 };
 
-                foreach (var args in cmds)
+                var applied = new List<string>();
+                foreach (var (applyArgs, rollbackArgs) in steps)
                 {
-                    var (code, output) = RunExe("powercfg.exe", args);
+                    var (code, output) = RunExe("powercfg.exe", applyArgs);
                     if (code != 0)
-                        return (false, $"powercfg {args} exited {code}: {output.Trim()}");
+                    {
+                        for (int i = applied.Count - 1; i >= 0; i--)
+                        {
+                            try { RunExe("powercfg.exe", applied[i]); } catch { }
+                        }
+                        try { RunExe("powercfg.exe", "/setactive SCHEME_CURRENT"); } catch { }
+                        return (false, $"powercfg {applyArgs} exited {code}: {output.Trim()}");
+                    }
+                    applied.Add(rollbackArgs);
                 }
                 return (true, null);
             }
@@ -423,12 +441,15 @@ namespace ClawHub
             string verb = enable ? "/deviceenablewake" : "/devicedisablewake";
             string wakeVal = enable ? "$true" : "$false";
             var sb = new StringBuilder();
+            sb.AppendLine("$ErrorActionPreference = 'Stop'");
+            sb.AppendLine("try {");
             foreach (var item in targets)
             {
                 string esc = item.DisplayName.Replace("'", "''");
                 if (item.Kind == "device")
                 {
-                    sb.AppendLine($"& powercfg.exe {verb} '{esc}'");
+                    sb.AppendLine($"    & powercfg.exe {verb} '{esc}'");
+                    sb.AppendLine($"    if ($LASTEXITCODE -ne 0) {{ throw \"powercfg {verb} failed for '{esc}' ($LASTEXITCODE)\" }}");
                 }
                 else if (item.Kind == "task")
                 {
@@ -437,10 +458,11 @@ namespace ClawHub
                     string taskName = idx >= 0 ? item.DisplayName.Substring(idx + 1) : item.DisplayName;
                     string ep = taskPath.Replace("'", "''");
                     string en = taskName.Replace("'", "''");
-                    sb.AppendLine($"$t = Get-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue");
-                    sb.AppendLine($"if ($t) {{ $t.Settings.WakeToRun = {wakeVal}; Set-ScheduledTask -InputObject $t | Out-Null }}");
+                    sb.AppendLine($"    $t = Get-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction SilentlyContinue");
+                    sb.AppendLine($"    if ($t) {{ $t.Settings.WakeToRun = {wakeVal}; Set-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null }}");
                 }
             }
+            sb.AppendLine("} catch { Write-Error $_; exit 1 }");
 
             string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-Wake-{Guid.NewGuid():N}.ps1");
             try

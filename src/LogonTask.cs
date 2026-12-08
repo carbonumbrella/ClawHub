@@ -46,9 +46,9 @@ namespace ClawHub
             }
         }
 
-        public static void Delete()
+        public static bool Delete()
         {
-            if (Exists()) Schtasks($"/Delete /TN \"{TaskName}\" /F");
+            return !Exists() || Schtasks($"/Delete /TN \"{TaskName}\" /F") == 0;
         }
 
         static int Schtasks(string args)

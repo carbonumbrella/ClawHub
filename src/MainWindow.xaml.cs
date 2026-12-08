@@ -638,18 +638,18 @@ namespace ClawHub
         {
             if (_loading || _renderOnly) return;
             bool on = ChkAutostart.IsChecked == true;
+            bool ok = on
+                ? (!string.IsNullOrEmpty(Environment.ProcessPath) && LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities"))
+                : LogonTask.Delete();
+            if (!ok)
+            {
+                _loading = true;
+                ChkAutostart.IsChecked = !on;
+                _loading = false;
+                return;
+            }
             Cfg.Autostart = on;
             Cfg.Save();
-            if (on)
-            {
-                string? exe = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(exe))
-                    LogonTask.Create(exe, "--tray", "ClawHub background utilities");
-            }
-            else
-            {
-                LogonTask.Delete();
-            }
         }
 
         private void ChkMinToTray_Changed(object sender, RoutedEventArgs e)

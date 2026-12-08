@@ -67,14 +67,16 @@ namespace ClawHub
             if (ai >= 0 && ai + 1 < e.Args.Length)
             {
                 bool on = e.Args[ai + 1].Equals("on", StringComparison.OrdinalIgnoreCase);
-                var cfg = HubSettings.Load();
-                cfg.Autostart = on;
-                cfg.Save();
-                if (on && Environment.ProcessPath is string exe && !string.IsNullOrEmpty(exe))
-                    LogonTask.Create(exe, "--tray", "ClawHub background utilities");
-                else
-                    LogonTask.Delete();
-                Shutdown(0);
+                bool ok = on
+                    ? (!string.IsNullOrEmpty(Environment.ProcessPath) && LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities"))
+                    : LogonTask.Delete();
+                if (ok)
+                {
+                    var cfg = HubSettings.Load();
+                    cfg.Autostart = on;
+                    cfg.Save();
+                }
+                Shutdown(ok ? 0 : 1);
                 return;
             }
 

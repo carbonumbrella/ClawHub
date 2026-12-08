@@ -1,9 +1,11 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -16,6 +18,29 @@ namespace ClawHub
 
         [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool UninstallColorProfileW(string? pMachineName, string pProfileName, bool bDeleteFile);
+
+        [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WcsAssociateColorProfileWithDevice(uint scope, string pProfileName, string pDeviceName);
+
+        [DllImport("mscms.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WcsDisassociateColorProfileFromDevice(uint scope, string pProfileName, string pDeviceName);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public uint StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevicesW(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+        private const uint WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER = 1;
+        private const uint DISPLAY_DEVICE_PRIMARY_DEVICE = 0x4;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct DEVMODE
@@ -59,6 +84,24 @@ namespace ClawHub
 
         public static string? FindActiveDisplayEnumPath()
         {
+            // Prefer internal panel (Internal = 0x80000000, eDP = 11, LVDS = 6)
+            try
+            {
+                using var qConn = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, VideoOutputTechnology, Active FROM WmiMonitorConnectionParams WHERE Active = True");
+                foreach (ManagementObject o in qConn.Get())
+                {
+                    uint tech = Convert.ToUInt32(o["VideoOutputTechnology"] ?? 0);
+                    if (tech != 0x80000000u && tech != 11u && tech != 6u) continue;
+                    string? inst = o["InstanceName"]?.ToString();
+                    if (string.IsNullOrWhiteSpace(inst)) continue;
+                    inst = Regex.Replace(inst, @"_[0-9]+$", "");
+                    string rel = $@"SYSTEM\CurrentControlSet\Enum\{inst}\Device Parameters";
+                    using var k = Registry.LocalMachine.OpenSubKey(rel);
+                    if (k?.GetValue("EDID") != null) return rel;
+                }
+            }
+            catch { }
+
             try
             {
                 using var q = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, Active FROM WmiMonitorID WHERE Active = True");
@@ -94,6 +137,16 @@ namespace ClawHub
             return null;
         }
 
+        private sealed class EdidBackup
+        {
+            public string EnumPath { get; set; } = "";
+            public string? Driver { get; set; }
+            public string? OrigBlock0 { get; set; }
+            public string? OrigBlock1 { get; set; }
+        }
+
+        private static readonly string EdidBackupPath = Path.Combine(HubSettings.Dir, "edid-backup.json");
+
         public static bool IsCustomResolutionInstalled()
         {
             try
@@ -108,16 +161,36 @@ namespace ClawHub
 
         public static (bool Ok, string Message) InstallCustomResolutions()
         {
-            string script = """
+            string? devParams = FindActiveDisplayEnumPath();
+            if (string.IsNullOrEmpty(devParams))
+                return (false, "Active internal display EDID not found.");
+
+            // Save per-display backup of any pre-existing EDID_OVERRIDE before modifying
+            try
+            {
+                string devNode = devParams.Substring(0, devParams.Length - @"\Device Parameters".Length);
+                string? driver = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
+                using var ov = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
+                var backup = new EdidBackup
+                {
+                    EnumPath = devParams,
+                    Driver = driver,
+                    OrigBlock0 = ov?.GetValue("0") is byte[] b0 ? Convert.ToBase64String(b0) : null,
+                    OrigBlock1 = ov?.GetValue("1") is byte[] b1 ? Convert.ToBase64String(b1) : null
+                };
+                if (!File.Exists(EdidBackupPath))
+                {
+                    Directory.CreateDirectory(HubSettings.Dir);
+                    File.WriteAllText(EdidBackupPath, JsonSerializer.Serialize(backup));
+                }
+            }
+            catch { }
+
+            string escDp = devParams.Replace("'", "''");
+            string script = $$"""
 $ErrorActionPreference = 'Stop'
-$active = Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction SilentlyContinue | Where-Object { $_.Active -eq $true } | Select-Object -First 1
-if ($active) {
-    $inst = $active.InstanceName -replace '_[0-9]+$', ''
-    $dp = "HKLM:\SYSTEM\CurrentControlSet\Enum\$inst\Device Parameters"
-} else {
-    $dp = (Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\DISPLAY" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Property -contains "EDID" } | Select-Object -First 1).PSPath
-}
-if (-not $dp -or -not (Test-Path $dp)) { throw "Active display EDID not found" }
+$dp = "HKLM:\{{escDp}}"
+if (-not (Test-Path $dp)) { throw "Target display EDID not found" }
 
 $orig = (Get-ItemProperty -Path $dp).EDID
 if (-not $orig -or $orig.Length -lt 128) { throw "Invalid EDID length" }
@@ -152,18 +225,66 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
 
         public static (bool Ok, string Message) RemoveCustomResolutions()
         {
-            string script = """
+            EdidBackup? backup = null;
+            try
+            {
+                if (File.Exists(EdidBackupPath))
+                    backup = JsonSerializer.Deserialize<EdidBackup>(File.ReadAllText(EdidBackupPath));
+            }
+            catch { }
+
+            string? targetDp = !string.IsNullOrWhiteSpace(backup?.EnumPath) ? backup.EnumPath : FindActiveDisplayEnumPath();
+            if (string.IsNullOrWhiteSpace(targetDp))
+                return (false, "Target display EDID path not found.");
+
+            string? targetDriver = backup?.Driver;
+            if (string.IsNullOrWhiteSpace(targetDriver))
+            {
+                try
+                {
+                    string devNode = targetDp.Substring(0, targetDp.Length - @"\Device Parameters".Length);
+                    targetDriver = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
+                }
+                catch { }
+            }
+
+            string escDp = targetDp.Replace("'", "''");
+            string escDrv = (targetDriver ?? "").Replace("'", "''");
+            string b0 = backup?.OrigBlock0 ?? "";
+            string b1 = backup?.OrigBlock1 ?? "";
+
+            string script = $$"""
 $ErrorActionPreference = 'Stop'
-Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\DISPLAY" -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.PSChildName -eq "EDID_OVERRIDE" } |
-    ForEach-Object { Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
-Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}" -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.PSChildName -eq "EDID_OVERRIDE" } |
-    ForEach-Object { Remove-Item -Path $_.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+$dp = "HKLM:\{{escDp}}"
+$ov1 = Join-Path $dp "EDID_OVERRIDE"
+$b0 = "{{b0}}"
+$b1 = "{{b1}}"
+
+function Restore-Or-Remove($ovPath) {
+    if ($b0 -ne "") {
+        if (-not (Test-Path $ovPath)) { New-Item -Path $ovPath -Force | Out-Null }
+        Set-ItemProperty -Path $ovPath -Name "0" -Value ([Convert]::FromBase64String($b0)) -Type Binary
+        if ($b1 -ne "") { Set-ItemProperty -Path $ovPath -Name "1" -Value ([Convert]::FromBase64String($b1)) -Type Binary }
+        else { Remove-ItemProperty -Path $ovPath -Name "1" -ErrorAction SilentlyContinue }
+    } elseif (Test-Path $ovPath) {
+        Remove-Item -Path $ovPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Restore-Or-Remove $ov1
+if ("{{escDrv}}" -ne "") {
+    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE"
+}
+
 $gpu = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
 if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
 """;
-            return RunElevatedPowerShell(script, Lang.S("ResRemoveOk"));
+            var res = RunElevatedPowerShell(script, Lang.S("ResRemoveOk"));
+            if (res.Ok)
+            {
+                try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
+            }
+            return res;
         }
 
         public static bool IsColorProfileInstalled()
@@ -176,14 +297,34 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
             catch { return false; }
         }
 
+        private static string? GetPrimaryMonitorDeviceName()
+        {
+            var adapter = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            for (uint i = 0; EnumDisplayDevicesW(null, i, ref adapter, 0); i++)
+            {
+                if ((adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) == 0) continue;
+                var mon = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                if (EnumDisplayDevicesW(adapter.DeviceName, 0, ref mon, 0) && !string.IsNullOrWhiteSpace(mon.DeviceName))
+                    return mon.DeviceName;
+                return adapter.DeviceName;
+            }
+            return null;
+        }
+
         public static (bool Ok, string Message) ApplyColorProfile6500K()
         {
             var icm = ExtractResource("ClawHub.Assets.PN8007QB1_2_cal.icm", "PN8007QB1_2_cal.icm");
             if (icm == null) return (false, Lang.S("ColorMissing"));
             try
             {
-                InstallColorProfileW(null, icm);
-                Process.Start(new ProcessStartInfo("colorcpl.exe") { UseShellExecute = true });
+                if (!InstallColorProfileW(null, icm))
+                    return (false, new Win32Exception(Marshal.GetLastWin32Error()).Message);
+
+                var installedIcm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"spool\drivers\color\PN8007QB1_2_cal.icm");
+                string? dev = GetPrimaryMonitorDeviceName();
+                bool associated = dev != null && WcsAssociateColorProfileWithDevice(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, installedIcm, dev);
+                if (!associated)
+                    Process.Start(new ProcessStartInfo("colorcpl.exe") { UseShellExecute = true });
                 return (true, Lang.S("ColorApplyOk"));
             }
             catch (Exception ex)
@@ -197,7 +338,14 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
             try
             {
                 var icm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"spool\drivers\color\PN8007QB1_2_cal.icm");
-                if (File.Exists(icm)) UninstallColorProfileW(null, icm, true);
+                if (File.Exists(icm))
+                {
+                    string? dev = GetPrimaryMonitorDeviceName();
+                    if (dev != null)
+                        WcsDisassociateColorProfileFromDevice(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, icm, dev);
+                    if (!UninstallColorProfileW(null, icm, true))
+                        return (false, new Win32Exception(Marshal.GetLastWin32Error()).Message);
+                }
                 return (true, Lang.S("ColorRemoveOk"));
             }
             catch (Exception ex)
