@@ -241,8 +241,10 @@ namespace ClawHub
             // Validate existing backup or create a verified v2 backup before touching registry
             if (File.Exists(EdidBackupPath))
             {
-                var (ok, _, _, err) = TryLoadBackup(devParams);
+                var (ok, _, isLegacyV1, err) = TryLoadBackup(devParams);
                 if (!ok) return (false, err!);
+                if (isLegacyV1)
+                    return (false, "Legacy v1 EDID backup lacks driver branch snapshot. Run Remove first, then Install again.");
             }
             else
             {

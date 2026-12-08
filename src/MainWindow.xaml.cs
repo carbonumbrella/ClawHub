@@ -275,6 +275,7 @@ namespace ClawHub
                 : VrrMode.Off;
             bool lfc = ChkLfc.IsChecked == true;
 
+            var prevSnap = ArcSyncEngine.Query();
             var (ok, msg, _) = ArcSyncEngine.Apply(mode, lfc);
             if (!ok)
             {
@@ -285,8 +286,10 @@ namespace ClawHub
 
             uint targetHz = off60 ? 60u : 120u;
             uint curHz = DisplayEngine.GetCurrentRefreshHz();
-            if (curHz != 0 && curHz != targetHz && !DisplayEngine.SetRefreshHz(targetHz))
+            if (curHz != targetHz && !DisplayEngine.SetRefreshHz(targetHz))
             {
+                if (prevSnap.ControlLibOk && prevSnap.DetectedMode is VrrMode prevMode)
+                    ArcSyncEngine.Apply(prevMode, prevSnap.LfcEnabled);
                 ShowResult((false, Lang.IsRu
                     ? $"Не удалось переключить частоту обновления на {targetHz} Гц."
                     : $"Failed to switch refresh rate to {targetHz} Hz."));
@@ -423,9 +426,14 @@ namespace ClawHub
         private static string FormatDuration(int sec)
         {
             if (sec <= 0) return Lang.S("Off");
-            if (sec % 3600 == 0) return Lang.IsRu ? $"{sec / 3600} ч" : $"{sec / 3600}h";
-            if (sec >= 60) return Lang.IsRu ? $"{sec / 60} м" : $"{sec / 60}m";
-            return Lang.IsRu ? $"{sec} с" : $"{sec}s";
+            int h = sec / 3600;
+            int m = (sec % 3600) / 60;
+            int s = sec % 60;
+            var parts = new List<string>(3);
+            if (h > 0) parts.Add(Lang.IsRu ? $"{h} ч" : $"{h}h");
+            if (m > 0) parts.Add(Lang.IsRu ? $"{m} м" : $"{m}m");
+            if (s > 0) parts.Add(Lang.IsRu ? $"{s} с" : $"{s}s");
+            return string.Join(" ", parts);
         }
 
         private void PwrSrc_Changed(object sender, RoutedEventArgs e)
@@ -522,20 +530,28 @@ namespace ClawHub
             RefreshSleepStatus();
         }
 
-        private void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
+        private async void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
         {
             if (MessageBox.Show(Lang.S("SleepResetConfirm"), "ClawHub", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return;
 
+            BtnSleepReset.IsEnabled = false;
             try
             {
                 using var p = Process.Start(new ProcessStartInfo("powercfg.exe", "/restoredefaultschemes")
                 {
                     UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
                 });
-                if (p == null || !p.WaitForExit(10000) || p.ExitCode != 0)
+                if (p == null)
                 {
-                    MessageBox.Show(Lang.F("ExitCodeErr", p?.ExitCode ?? -1), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(Lang.S("UacFail"), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                int code = await System.Threading.Tasks.Task.Run(() => { p.WaitForExit(); return p.ExitCode; });
+                if (code != 0)
+                {
+                    MessageBox.Show(Lang.F("ExitCodeErr", code), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
 
@@ -553,6 +569,10 @@ namespace ClawHub
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message, "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                BtnSleepReset.IsEnabled = true;
             }
         }
 

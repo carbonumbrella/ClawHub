@@ -191,17 +191,27 @@ namespace ClawHub
             }
         }
 
-        public static void SaveConfig(AppConfig cfg)
+        public static void SaveConfig(AppConfig cfg) => TrySaveConfig(cfg, out _);
+
+        public static bool TrySaveConfig(AppConfig cfg, out string? error)
         {
+            error = null;
             try
             {
                 Directory.CreateDirectory(ConfigDir);
                 using var ms = new MemoryStream();
                 var ser = new DataContractJsonSerializer(typeof(AppConfig));
                 ser.WriteObject(ms, cfg);
-                File.WriteAllBytes(ConfigPath, ms.ToArray());
+                string tmp = ConfigPath + ".tmp";
+                File.WriteAllBytes(tmp, ms.ToArray());
+                File.Move(tmp, ConfigPath, true);
+                return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
         }
 
         public static void Log(string msg)
@@ -506,9 +516,12 @@ namespace ClawHub
             if (cfg.PendingWakeOps.Count == 0) return;
 
             bool changed = false;
-            for (int i = cfg.PendingWakeOps.Count - 1; i >= 0; i--)
+            var toRemove = new List<PendingWakeOp>();
+            var filesToDelete = new List<string>();
+
+            // Process strictly oldest -> newest so later enable/disable wins over earlier ones
+            foreach (var op in cfg.PendingWakeOps.OrderBy(o => o.CreatedUtc).ToList())
             {
-                var op = cfg.PendingWakeOps[i];
                 var (ids, done) = ReadWakeResultFile(op.ResultPath);
                 if (ids.Count > 0)
                 {
@@ -533,13 +546,27 @@ namespace ClawHub
                 bool expired = (DateTime.UtcNow - op.CreatedUtc).TotalMinutes > 10;
                 if (done || expired)
                 {
-                    try { File.Delete(op.ResultPath); } catch { }
-                    try { File.Delete(op.ScriptPath); } catch { }
-                    cfg.PendingWakeOps.RemoveAt(i);
+                    toRemove.Add(op);
+                    if (!string.IsNullOrEmpty(op.ResultPath)) filesToDelete.Add(op.ResultPath);
+                    if (!string.IsNullOrEmpty(op.ScriptPath)) filesToDelete.Add(op.ScriptPath);
                     changed = true;
                 }
             }
-            if (changed) SaveConfig(cfg);
+
+            if (toRemove.Count > 0)
+            {
+                foreach (var op in toRemove) cfg.PendingWakeOps.Remove(op);
+            }
+
+            if (changed)
+            {
+                if (!TrySaveConfig(cfg, out _)) return;
+            }
+
+            foreach (var f in filesToDelete)
+            {
+                try { File.Delete(f); } catch { }
+            }
         }
 
         private static (bool Ok, string? Error, HashSet<string> SucceededIds) SetWakeSourcesElevated(IEnumerable<WakeSourceItem> items, bool enable, AppConfig? cfg)
@@ -547,6 +574,13 @@ namespace ClawHub
             var targets = items.ToList();
             var succeeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (targets.Count == 0) return (true, null, succeeded);
+
+            if (cfg != null)
+            {
+                ReconcilePendingWakeOps(cfg);
+                if (cfg.PendingWakeOps != null && cfg.PendingWakeOps.Count > 0)
+                    return (false, "Previous wake-source operation is still running; wait for it to finish.", succeeded);
+            }
 
             string verb = enable ? "/deviceenablewake" : "/devicedisablewake";
             string wakeVal = enable ? "$true" : "$false";

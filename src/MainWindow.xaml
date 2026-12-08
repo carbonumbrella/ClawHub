@@ -303,7 +303,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <Button Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Left"/>
+                            <Button x:Name="BtnSleepReset" Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Left"/>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>
