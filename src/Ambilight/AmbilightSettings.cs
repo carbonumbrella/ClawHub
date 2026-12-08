@@ -7,7 +7,7 @@ namespace ClawHub
     public enum BrightnessSource { Display, Manual }
     public enum BatteryPolicy { Normal, Eco, Off }
 
-    public sealed class AmbilightSettings
+    public class AmbilightSettings
     {
         public bool Enabled { get; set; } = false;
         public LightMode Mode { get; set; } = LightMode.Ambient;
@@ -20,9 +20,8 @@ namespace ClawHub
         public string? StaticLeft { get; set; } = "#3E7BFA";
         public string? StaticRight { get; set; } = "#3E7BFA";
         public string? ButtonsColor { get; set; } = "#3E7BFA";
+        public bool ButtonsOnly { get; set; } = true;
         public BatteryPolicy OnBattery { get; set; } = BatteryPolicy.Eco;
-
-        public const string JoyConBlue = "#0AB9E6", JoyConRed = "#FF3C28";
 
         public void Clamp()
         {

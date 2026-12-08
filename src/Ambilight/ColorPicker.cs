@@ -1,6 +1,7 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -9,136 +10,311 @@ using System.Windows.Shapes;
 
 namespace ClawHub
 {
-    /// <summary>Compact color picker: a chip with the current color and a HEX box; clicking the chip
-    /// opens a popup with a saturation/value square, a hue strip and quick presets. Any 24-bit color.</summary>
     public sealed class ColorPicker : Grid
     {
         public event Action<string>? ColorChanged;
         public event Action<string>? ColorCommitted;
 
-        static readonly string[] Presets = { AmbilightSettings.JoyConBlue, AmbilightSettings.JoyConRed, "#E6FF00", "#FF3278", "#1EDC00",
-            "#FF9500", "#AF52DE", "#3E7BFA", "#FFFFFF" };  // Joy-Con neon blue/red/yellow/pink/green + basics
-        const double SvW = 228, SvH = 150, HueH = 18;
+        private static readonly string[] Presets =
+        [
+            "#FFFFFF", "#FF3C28", "#FF9500", "#F59E0B", "#E6FF00", "#1EDC00",
+            "#107C10", "#0AB9E6", "#3E7BFA", "#A855F7", "#AF52DE", "#FF3278"
+        ];
+        private const double PaletteWidth = 264, PaletteHeight = 156, HueHeight = 30, HueTrackHeight = 14;
 
-        readonly Border _chip = new() { Width = 46, Height = 30, CornerRadius = new CornerRadius(8), Cursor = Cursors.Hand,
-            BorderThickness = new Thickness(1.5) };
-        readonly TextBox _hexBox = new() { Width = 86, Height = 30, VerticalContentAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(8, 0, 8, 0), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13,
-            BorderThickness = new Thickness(0), MaxLength = 7 };
-        readonly Popup _popup = new() { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Bottom, VerticalOffset = 6 };
-        readonly Rectangle _svHue = new() { Width = SvW, Height = SvH, RadiusX = 8, RadiusY = 8 };
-        readonly Ellipse _svMark = new() { Width = 14, Height = 14, Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
-        readonly Ellipse _hueMark = new() { Width = 16, Height = 16, Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
-        double _h, _s = 1, _v = 1;
-        bool _updating;
+        private readonly Button _trigger = new() { Width = 160 };
+        private readonly TextBlock _caption = new() { FontSize = 12, FontWeight = FontWeights.SemiBold };
+        private readonly TextBlock _hexLabel = new() { FontSize = 10, FontFamily = new FontFamily("Cascadia Mono, Consolas") };
+        private readonly SolidColorBrush _sample = new(Colors.White);
+        private readonly TextBox _hexBox = new()
+        {
+            Width = 106, Height = 36, VerticalContentAlignment = VerticalAlignment.Center,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 14, BorderThickness = new Thickness(0),
+            MaxLength = 7, CharacterCasing = CharacterCasing.Upper
+        };
+        private readonly Button _done = new() { MinWidth = 86 };
+        private readonly Popup _popup = new()
+        {
+            StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Bottom, VerticalOffset = 6
+        };
+        private readonly Rectangle _svHue = new() { RadiusX = 10, RadiusY = 10 };
+        private readonly Ellipse _svMark = new() { Width = 16, Height = 16, StrokeThickness = 2, IsHitTestVisible = false };
+        private readonly Ellipse _hueMark = new()
+        {
+            Width = 18, Height = 18, Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false
+        };
+        private double _h, _s, _v = 1;
+        private bool _updating;
 
         public string Hex { get; private set; } = "#FFFFFF";
+        public string Caption
+        {
+            get => _caption.Text;
+            set
+            {
+                _caption.Text = value;
+                AutomationProperties.SetName(_trigger, $"{value} {Hex}");
+            }
+        }
 
-        /// <summary>For --render picker: detaches the popup content so it can be drawn offscreen.</summary>
-        public UIElement TakePopupContent() { var c = (UIElement)_popup.Child; _popup.Child = null; return c; }
+        /// <summary>Detaches the popup content for offscreen rendering.</summary>
+        public UIElement TakePopupContent() { var child = (UIElement)_popup.Child; _popup.Child = null; return child; }
 
         public ColorPicker()
         {
-            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Children.Add(_chip);
-            SetColumn(_hexBox, 2);
-            Children.Add(_hexBox);
+            _trigger.SetResourceReference(FrameworkElement.StyleProperty, "ColorTrigger");
+            _hexLabel.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
+            var summary = new DockPanel { LastChildFill = true };
+            var sample = Sample(24);
+            sample.Margin = new Thickness(0, 0, 9, 0);
+            summary.Children.Add(sample);
+            var chevron = new Path
+            {
+                Width = 10, Height = 6, Data = Geometry.Parse("M 0,0 L 5,5 10,0"),
+                StrokeThickness = 1.4, VerticalAlignment = VerticalAlignment.Center
+            };
+            chevron.SetResourceReference(Shape.StrokeProperty, "Sub");
+            DockPanel.SetDock(chevron, Dock.Right);
+            summary.Children.Add(chevron);
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            labels.Children.Add(_caption);
+            labels.Children.Add(_hexLabel);
+            summary.Children.Add(labels);
+            _trigger.Content = summary;
+            Children.Add(_trigger);
+
             _hexBox.SetResourceReference(Control.BackgroundProperty, "Ghost");
             _hexBox.SetResourceReference(Control.ForegroundProperty, "Fg");
             _hexBox.SetResourceReference(TextBoxBase.CaretBrushProperty, "Fg");
-            _chip.SetResourceReference(Border.BorderBrushProperty, "Border");
+            AutomationProperties.SetName(_hexBox, "HEX");
             _hexBox.Template = RoundBoxTemplate();
-            _chip.MouseLeftButtonDown += (_, e) => { e.Handled = true; _popup.PlacementTarget = _chip; _popup.IsOpen = !_popup.IsOpen; };
-            _hexBox.TextChanged += (_, _) => { if (!_updating && TryParse(_hexBox.Text, out var c)) { SetFromColor(c, true, false); ColorCommitted?.Invoke(Hex); } };
-            _hexBox.LostFocus += (_, _) => _hexBox.Text = Hex;
+            _hexBox.TextChanged += (_, _) =>
+            {
+                if (_updating || !TryParse(_hexBox.Text, out var color)) return;
+                SetFromColor(color, notify: true, updateText: false);
+                ColorCommitted?.Invoke(Hex);
+            };
+            _hexBox.LostKeyboardFocus += (_, _) => SyncHexText();
+
+            _popup.PlacementTarget = _trigger;
+            _popup.PopupAnimation = SystemParameters.ClientAreaAnimation ? PopupAnimation.Fade : PopupAnimation.None;
             _popup.Child = BuildPopup();
+            Children.Add(_popup);
+            _trigger.Click += (_, _) => _popup.IsOpen = true;
+            _popup.Opened += (_, _) => _done.Focus();
+            IsVisibleChanged += (_, _) => { if (!IsVisible) _popup.IsOpen = false; };
+            IsEnabledChanged += (_, _) => { if (!IsEnabled) _popup.IsOpen = false; };
+
+            SetFromColor(Colors.White, notify: false, updateText: true);
         }
 
         public void SetHex(string? hex)
         {
-            if (TryParse(hex, out var c)) SetFromColor(c, false, true);
+            if (!string.Equals(hex, Hex, StringComparison.OrdinalIgnoreCase) && TryParse(hex, out var color))
+                SetFromColor(color, notify: false, updateText: !_hexBox.IsKeyboardFocusWithin);
         }
 
-        UIElement BuildPopup()
+        private Border Sample(double size)
         {
-            var root = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(12), BorderThickness = new Thickness(1),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.35 } };
+            var sample = new Border
+            {
+                Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(7), Background = _sample, BorderThickness = new Thickness(1)
+            };
+            sample.SetResourceReference(Border.BorderBrushProperty, "Border");
+            return sample;
+        }
+
+        private UIElement BuildPopup()
+        {
+            var root = new Border
+            {
+                Margin = new Thickness(6, 0, 6, 8), CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14), BorderThickness = new Thickness(1),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = 0.3 }
+            };
             root.SetResourceReference(Border.BackgroundProperty, "Bg");
             root.SetResourceReference(Border.BorderBrushProperty, "Border");
-            var stack = new StackPanel();
+            KeyboardNavigation.SetTabNavigation(root, KeyboardNavigationMode.Cycle);
+            root.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape) return;
+                e.Handled = true;
+                ClosePopup();
+            };
+            var stack = new StackPanel { Width = PaletteWidth };
+            var title = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 11) };
+            title.SetResourceReference(TextBlock.TextProperty, "Str_ColorPickerTitle");
+            title.SetResourceReference(TextBlock.ForegroundProperty, "Fg");
+            stack.Children.Add(title);
 
-            // saturation/value square: hue color, white fades in from the left, black from the bottom
-            var sv = new Grid { Width = SvW, Height = SvH, Cursor = Cursors.Cross, ClipToBounds = true };
+            var sv = new Grid { Height = PaletteHeight, Cursor = Cursors.Cross, ClipToBounds = true };
             sv.Children.Add(_svHue);
-            sv.Children.Add(new Rectangle { RadiusX = 8, RadiusY = 8, Fill = new LinearGradientBrush(Colors.White, Color.FromArgb(0, 255, 255, 255), 0) });
-            sv.Children.Add(new Rectangle { RadiusX = 8, RadiusY = 8, Fill = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Colors.Black, 90) });
+            sv.Children.Add(new Rectangle
+            {
+                RadiusX = 10, RadiusY = 10,
+                Fill = new LinearGradientBrush(Colors.White, Color.FromArgb(0, 255, 255, 255), 0)
+            });
+            sv.Children.Add(new Rectangle
+            {
+                RadiusX = 10, RadiusY = 10,
+                Fill = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Colors.Black, 90)
+            });
             var svCanvas = new Canvas { IsHitTestVisible = false };
             svCanvas.Children.Add(_svMark);
             sv.Children.Add(svCanvas);
-            void PickSv(Point p) { _s = Math.Clamp(p.X / SvW, 0, 1); _v = 1 - Math.Clamp(p.Y / SvH, 0, 1); FromHsv(); }
-            sv.MouseLeftButtonDown += (_, e) => { sv.CaptureMouse(); PickSv(e.GetPosition(sv)); };
-            sv.MouseMove += (_, e) => { if (sv.IsMouseCaptured) PickSv(e.GetPosition(sv)); };
-            sv.MouseLeftButtonUp += (_, _) => { sv.ReleaseMouseCapture(); ColorCommitted?.Invoke(Hex); };
+            ConnectPicker(sv, point =>
+            {
+                _s = Math.Clamp(point.X / PaletteWidth, 0, 1);
+                _v = 1 - Math.Clamp(point.Y / PaletteHeight, 0, 1);
+                FromHsv();
+            });
             stack.Children.Add(sv);
 
-            // hue strip
             var hueStops = new GradientStopCollection();
             for (int i = 0; i <= 6; i++) hueStops.Add(new GradientStop(HsvToColor(i * 60 % 360, 1, 1), i / 6.0));
-            var hue = new Grid { Width = SvW, Height = HueH, Margin = new Thickness(0, 10, 0, 0), Cursor = Cursors.Hand };
-            hue.Children.Add(new Rectangle { RadiusX = 9, RadiusY = 9, Fill = new LinearGradientBrush(hueStops, 0) });
+            var hue = new Grid { Height = HueHeight, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            hue.Children.Add(new Rectangle
+            {
+                RadiusX = 7, RadiusY = 7, Height = HueTrackHeight, VerticalAlignment = VerticalAlignment.Center,
+                Fill = new LinearGradientBrush(hueStops, 0)
+            });
             var hueCanvas = new Canvas { IsHitTestVisible = false };
             hueCanvas.Children.Add(_hueMark);
             hue.Children.Add(hueCanvas);
-            void PickHue(Point p) { _h = Math.Clamp(p.X / SvW, 0, 0.9999) * 360; FromHsv(); }
-            hue.MouseLeftButtonDown += (_, e) => { hue.CaptureMouse(); PickHue(e.GetPosition(hue)); };
-            hue.MouseMove += (_, e) => { if (hue.IsMouseCaptured) PickHue(e.GetPosition(hue)); };
-            hue.MouseLeftButtonUp += (_, _) => { hue.ReleaseMouseCapture(); ColorCommitted?.Invoke(Hex); };
+            ConnectPicker(hue, point =>
+            {
+                _h = Math.Clamp((point.X - 9) / (PaletteWidth - 18), 0, 0.9999) * 360;
+                FromHsv();
+            });
             stack.Children.Add(hue);
 
-            // quick presets
-            var presets = new WrapPanel { Margin = new Thickness(0, 10, 0, 0), Width = SvW };
+            var presets = new UniformGrid { Rows = 2, Columns = 6, Margin = new Thickness(0, 3, 0, 10) };
             foreach (string hex in Presets)
             {
-                TryParse(hex, out var c);
-                var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 3, 0),
-                    Background = new SolidColorBrush(c), Cursor = Cursors.Hand, ToolTip = hex, BorderThickness = new Thickness(1) };
-                dot.SetResourceReference(Border.BorderBrushProperty, "Border");
-                dot.MouseLeftButtonUp += (_, _) => { SetFromColor(c, true, true); ColorCommitted?.Invoke(Hex); };
+                TryParse(hex, out var color);
+                var dot = new Button
+                {
+                    Width = 34, Height = 34, Margin = new Thickness(0, 0, 0, 4),
+                    Background = new SolidColorBrush(color), ToolTip = hex
+                };
+                dot.SetResourceReference(FrameworkElement.StyleProperty, "SwatchBtn");
+                AutomationProperties.SetName(dot, hex);
+                dot.Click += (_, _) =>
+                {
+                    SetFromColor(color, notify: true, updateText: true);
+                    ColorCommitted?.Invoke(Hex);
+                };
                 presets.Children.Add(dot);
             }
             stack.Children.Add(presets);
+
+            var footer = new DockPanel { LastChildFill = false };
+            var current = Sample(26);
+            current.Margin = new Thickness(0, 0, 8, 0);
+            footer.Children.Add(current);
+            footer.Children.Add(_hexBox);
+            _done.SetResourceReference(FrameworkElement.StyleProperty, "Flat");
+            _done.SetResourceReference(ContentControl.ContentProperty, "Str_DialogSuccess");
+            _done.Click += (_, _) => ClosePopup();
+            DockPanel.SetDock(_done, Dock.Right);
+            footer.Children.Add(_done);
+            stack.Children.Add(footer);
             root.Child = stack;
             return root;
         }
 
-        void FromHsv() => Apply(HsvToColor(_h, _s, _v), true, true, keepHsv: true);
-
-        void SetFromColor(Color c, bool notify, bool updateText)
+        private void ClosePopup()
         {
-            ColorToHsv(c, out double h, out _s, out _v);
-            if (_s > 0.001 && _v > 0.001) _h = h;  // keep the hue on grays/black so the marker does not jump
-            Apply(c, notify, updateText, keepHsv: true);
+            _popup.IsOpen = false;
+            _trigger.Focus();
         }
 
-        void Apply(Color c, bool notify, bool updateText, bool keepHsv)
+        private void ConnectPicker(Grid surface, Action<Point> select)
         {
-            Hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            _chip.Background = new SolidColorBrush(c);
-            _svHue.Fill = new SolidColorBrush(HsvToColor(_h, 1, 1));
-            Canvas.SetLeft(_svMark, _s * SvW - 7); Canvas.SetTop(_svMark, (1 - _v) * SvH - 7);
-            Canvas.SetLeft(_hueMark, _h / 360 * SvW - 8); Canvas.SetTop(_hueMark, 1);
-            _svMark.Stroke = _v > 0.55 && _s < 0.45 ? Brushes.Black : Brushes.White;
-            if (updateText && !_hexBox.IsKeyboardFocusWithin &&
-                !string.Equals(_hexBox.Text, Hex, StringComparison.OrdinalIgnoreCase))
+            surface.MouseLeftButtonDown += (_, e) =>
             {
-                _updating = true;
-                _hexBox.Text = Hex;
-                _updating = false;
-            }
+                if (!surface.CaptureMouse()) return;
+                e.Handled = true;
+                select(e.GetPosition(surface));
+            };
+            surface.MouseMove += (_, e) =>
+            {
+                if (surface.IsMouseCaptured && e.LeftButton == MouseButtonState.Pressed)
+                    select(e.GetPosition(surface));
+            };
+            surface.MouseLeftButtonUp += (_, e) =>
+            {
+                if (!surface.IsMouseCaptured) return;
+                e.Handled = true;
+                select(e.GetPosition(surface));
+                surface.ReleaseMouseCapture();
+            };
+            surface.LostMouseCapture += (_, _) => ColorCommitted?.Invoke(Hex);
+
+            TouchDevice? activeTouch = null;
+            surface.TouchDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (activeTouch != null || !e.TouchDevice.Capture(surface)) return;
+                activeTouch = e.TouchDevice;
+                select(e.GetTouchPoint(surface).Position);
+            };
+            surface.TouchMove += (_, e) =>
+            {
+                if (e.TouchDevice != activeTouch) return;
+                e.Handled = true;
+                select(e.GetTouchPoint(surface).Position);
+            };
+            surface.TouchUp += (_, e) =>
+            {
+                if (e.TouchDevice != activeTouch) return;
+                e.Handled = true;
+                select(e.GetTouchPoint(surface).Position);
+                e.TouchDevice.Capture(null);
+            };
+            surface.LostTouchCapture += (_, e) =>
+            {
+                if (e.TouchDevice != activeTouch) return;
+                activeTouch = null;
+                ColorCommitted?.Invoke(Hex);
+            };
+        }
+
+        private void FromHsv() => Apply(HsvToColor(_h, _s, _v), notify: true, updateText: true);
+
+        private void SetFromColor(Color color, bool notify, bool updateText)
+        {
+            ColorToHsv(color, out double hue, out _s, out _v);
+            if (_s > 0.001 && _v > 0.001) _h = hue;
+            Apply(color, notify, updateText);
+        }
+
+        private void Apply(Color color, bool notify, bool updateText)
+        {
+            Hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+            _sample.Color = color;
+            _hexLabel.Text = Hex;
+            AutomationProperties.SetName(_trigger, $"{Caption} {Hex}");
+            _svHue.Fill = new SolidColorBrush(HsvToColor(_h, 1, 1));
+            Canvas.SetLeft(_svMark, Math.Clamp(_s * PaletteWidth - 8, 0, PaletteWidth - 16));
+            Canvas.SetTop(_svMark, Math.Clamp((1 - _v) * PaletteHeight - 8, 0, PaletteHeight - 16));
+            Canvas.SetLeft(_hueMark, _h / 360 * (PaletteWidth - 18));
+            Canvas.SetTop(_hueMark, (HueHeight - 18) / 2);
+            _hueMark.Fill = _svHue.Fill;
+            _svMark.Stroke = _v > 0.55 && _s < 0.45 ? Brushes.Black : Brushes.White;
+            if (updateText) SyncHexText();
             if (notify) ColorChanged?.Invoke(Hex);
         }
+
+        private void SyncHexText()
+        {
+            if (string.Equals(_hexBox.Text, Hex, StringComparison.Ordinal)) return;
+            _updating = true;
+            _hexBox.Text = Hex;
+            _updating = false;
+        }
+
 
         static bool TryParse(string? s, out Color c)
         {

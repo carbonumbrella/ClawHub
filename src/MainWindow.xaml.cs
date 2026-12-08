@@ -4,9 +4,12 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Input;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -17,14 +20,18 @@ namespace ClawHub
     {
         private readonly bool _renderOnly;
         private readonly DispatcherTimer _ambTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
-        private readonly Border[] _ledDots = new Border[9];
         private readonly SolidColorBrush[] _ledBrushes = new SolidColorBrush[9];
         private bool _loading = true;
         private AppConfig _sleepCfg = new();
         private SleepSettings _sleepLive = SleepEngine.Preset(SleepProfile.Portable);
         private List<WakeSourceItem> _wakeItems = new();
+        private SystemSnapshot _powerStatus = new();
+        private ClawTweaksState _clawTweaks;
 
         public int TabCount => 4;
+        private bool _operationRunning;
+        private TaskCompletionSource<bool>? _dialogResponse;
+        internal bool IsBusy => _operationRunning || _dialogResponse != null;
 
         public MainWindow() : this(false) { }
 
@@ -53,11 +60,60 @@ namespace ClawHub
 
             LoadFromConfig();
             RefreshAllTexts();
-            if (!_renderOnly)
+            if (!_renderOnly) Loaded += OnFirstLoad;
+        }
+
+        private async void OnFirstLoad(object sender, RoutedEventArgs e)
+        {
+            Loaded -= OnFirstLoad;
+            await RunBusyAsync(async () =>
             {
-                RefreshDisplayStatus();
-                RefreshSleepStatus();
+                await AppRef.LogonChecks;
+                await RefreshStatusAsync();
+            });
+        }
+
+        private async Task RunBusyAsync(Func<Task> operation)
+        {
+            if (IsBusy || _renderOnly || AppRef.ExitRequested || Dispatcher.HasShutdownStarted) return;
+            var previousFocus = Keyboard.FocusedElement;
+            var rotation = (RotateTransform)BusySpinner.RenderTransform;
+            _operationRunning = true;
+            WindowContent.IsEnabled = false;
+            try
+            {
+                Task work = operation();
+                if (!work.IsCompleted && await Task.WhenAny(work, Task.Delay(180)) != work && !work.IsCompleted && _dialogResponse == null)
+                {
+                    BusyOverlay.Visibility = Visibility.Visible;
+                    BusyOverlay.Focus();
+                    if (SystemParameters.ClientAreaAnimation)
+                        rotation.BeginAnimation(RotateTransform.AngleProperty,
+                            new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850))
+                            { RepeatBehavior = RepeatBehavior.Forever });
+                }
+                await work;
             }
+            catch (Exception ex)
+            {
+                await ShowResultAsync((false, ex.Message));
+            }
+            finally
+            {
+                rotation.BeginAnimation(RotateTransform.AngleProperty, null);
+                BusyOverlay.Visibility = Visibility.Collapsed;
+                WindowContent.IsEnabled = true;
+                _operationRunning = false;
+                if (IsActive && previousFocus is UIElement { IsEnabled: true, IsVisible: true })
+                    Keyboard.Focus(previousFocus);
+                AppRef.CompleteWindowOperation();
+            }
+        }
+
+        private async Task RefreshStatusAsync()
+        {
+            await RefreshDisplayStatusAsync();
+            await RefreshSleepStatusAsync();
         }
 
         private App AppRef => (App)Application.Current;
@@ -65,7 +121,6 @@ namespace ClawHub
 
         private void BuildLedPreview()
         {
-            LedPreviewGrid.Children.Clear();
             for (int i = 0; i < 9; i++)
             {
                 var brush = new SolidColorBrush(Color.FromRgb(40, 40, 48));
@@ -73,11 +128,12 @@ namespace ClawHub
                 var b = new Border
                 {
                     CornerRadius = new CornerRadius(5),
-                    Margin = new Thickness(2, 0, 2, 0),
+                    Margin = new Thickness(3, 0, 3, 0),
                     Background = brush
                 };
-                _ledDots[i] = b;
-                LedPreviewGrid.Children.Add(b);
+                // The HID order is right stick, left stick, then ABXY.
+                var group = i switch { < 4 => RightStickPreview, < 8 => LeftStickPreview, _ => ButtonsPreview };
+                group.Children.Add(b);
             }
         }
 
@@ -137,12 +193,8 @@ namespace ClawHub
                 _ => Lang.S("LangBtnAuto")
             };
             UpdateAmbilightColorButtons();
-            if (!_renderOnly)
-            {
-                RefreshRotateStatus();
-                RefreshDisplayStatus();
-                RefreshSleepStatus();
-            }
+            if (!_renderOnly && IsLoaded && !IsBusy)
+                _ = RunBusyAsync(RefreshStatusAsync);
         }
 
         // ---- Header & Navigation ----
@@ -197,13 +249,12 @@ namespace ClawHub
         }
 
         // ---- TAB 0: Display & VRR ----
-        private void RefreshDisplayStatus()
+        private async Task RefreshDisplayStatusAsync()
         {
             _loading = true;
             try
             {
-                var snap = ArcSyncEngine.Query();
-                uint hz = DisplayEngine.GetCurrentRefreshHz();
+                var (snap, hz) = await Task.Run(() => (ArcSyncEngine.Query(), DisplayEngine.GetCurrentRefreshHz()));
                 string lfcStr = snap.LfcEnabled ? "On" : "Off";
                 if (!snap.ControlLibOk)
                 {
@@ -246,17 +297,36 @@ namespace ClawHub
             }
             finally { _loading = false; }
 
-            bool resInst = DisplayEngine.IsCustomResolutionInstalled();
+            var (resInst, canRemove, colInst, colRegistered, widget) = await Task.Run(() => (
+                DisplayEngine.IsCustomResolutionInstalled(), DisplayEngine.CanRemoveCustomResolutions(),
+                DisplayEngine.IsColorProfileInstalled(), DisplayEngine.IsColorProfileRegistered(),
+                ClawTweaksResolutionPatch.GetState()));
             TxtResStatus.Text = resInst
-                ? (Lang.IsRu ? "1600x1000 и 1536x960: установлены" : "1600x1000 & 1536x960: installed")
+                ? (Lang.IsRu ? "1600x1000 и 1536x960: настроены" : "1600x1000 & 1536x960: configured")
                 : (Lang.IsRu ? "1600x1000 и 1536x960: не установлены" : "1600x1000 & 1536x960: not installed");
             BtnResInstall.IsEnabled = !resInst;
-            BtnResRemove.IsEnabled = resInst;
+            BtnResRemove.IsEnabled = canRemove;
+            RefreshClawTweaksRow(resInst, widget);
 
-            bool colInst = DisplayEngine.IsColorProfileInstalled();
             BtnColorApply.IsEnabled = !colInst;
-            BtnColorRemove.IsEnabled = colInst;
+            BtnColorRemove.IsEnabled = colRegistered;
             RefreshRotateStatus();
+        }
+
+        private void RefreshClawTweaksRow(bool resolutionsConfigured, ClawTweaksState state)
+        {
+            _clawTweaks = state;
+            ClawTweaksRow.Visibility = state == ClawTweaksState.Missing ? Visibility.Collapsed : Visibility.Visible;
+            BtnClawTweaks.IsEnabled = resolutionsConfigured && state is ClawTweaksState.Ready or ClawTweaksState.Patched;
+            BtnClawTweaks.Content = Lang.S(state == ClawTweaksState.Patched ? "ClawTweaksUndo" : "ClawTweaksAdd");
+            TxtClawTweaksStatus.Text = Lang.S(!resolutionsConfigured ? "ClawTweaksNeedsModes" : state switch
+            {
+                ClawTweaksState.NotReady => "ClawTweaksMissing",
+                ClawTweaksState.Patched => "ClawTweaksPatched",
+                ClawTweaksState.AlreadySupported => "ClawTweaksAlreadySupported",
+                ClawTweaksState.Unsupported => "ClawTweaksUnsupported",
+                _ => "ClawTweaksHelp"
+            });
         }
 
         private void RefreshRotateStatus()
@@ -270,48 +340,38 @@ namespace ClawHub
                     : (Lang.IsRu ? "Заблокировано в быстрых настройках Windows" : "Locked in Windows Quick Settings");
         }
 
-        private void VrrOption_Click(object sender, RoutedEventArgs e)
+        private async void VrrOption_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading || _renderOnly) return;
+            if (_loading || _renderOnly || IsBusy) return;
             bool off60 = VrrOff60.IsChecked == true;
             VrrMode mode = Vrr48.IsChecked == true ? VrrMode.Full
                 : Vrr60.IsChecked == true ? VrrMode.Stock
                 : VrrMode.Off;
             bool lfc = ChkLfc.IsChecked == true;
 
-            var prevSnap = ArcSyncEngine.Query();
-            var (ok, msg, _) = ArcSyncEngine.Apply(mode, lfc);
-            if (!ok)
+            await RunBusyAsync(async () =>
             {
-                if (!string.IsNullOrEmpty(msg)) ShowResult((false, msg));
-                RefreshDisplayStatus();
-                return;
-            }
-
-            uint targetHz = off60 ? 60u : 120u;
-            uint curHz = DisplayEngine.GetCurrentRefreshHz();
-            if (curHz != targetHz && !DisplayEngine.SetRefreshHz(targetHz))
-            {
-                if (prevSnap.ControlLibOk && prevSnap.DetectedMode is VrrMode prevMode)
-                    ArcSyncEngine.Apply(prevMode, prevSnap.LfcEnabled);
-                ShowResult((false, Lang.IsRu
-                    ? $"Не удалось переключить частоту обновления на {targetHz} Гц."
-                    : $"Failed to switch refresh rate to {targetHz} Hz."));
-                RefreshDisplayStatus();
-                return;
-            }
-
-            Cfg.VrrExpectedMode = off60 ? "off60" : mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
-            Cfg.VrrExpectedLfc = lfc;
-            Cfg.Save();
-            RefreshDisplayStatus();
+                var (ok, message) = await Task.Run(() => ArcSyncEngine.Apply(mode, lfc, off60 ? 60u : 120u));
+                if (ok)
+                {
+                    Cfg.VrrExpectedMode = off60 ? "off60" : mode switch
+                    {
+                        VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full"
+                    };
+                    Cfg.VrrExpectedLfc = lfc;
+                    Cfg.Save();
+                }
+                await RefreshDisplayStatusAsync();
+                if (!ok) await ShowResultAsync((false, message));
+            });
         }
 
-        private void EnsureAutostartEnabled()
+        private async Task EnsureAutostartEnabledAsync()
         {
-            if (Cfg.Autostart && LogonTask.Exists()) return;
-            bool ok = !string.IsNullOrEmpty(Environment.ProcessPath) &&
-                      LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities");
+            bool autostart = Cfg.Autostart;
+            bool ok = await Task.Run(() => (autostart && LogonTask.Exists()) ||
+                (!string.IsNullOrEmpty(Environment.ProcessPath) &&
+                 LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities")));
             if (!ok) return;
             Cfg.Autostart = true;
             bool prev = _loading;
@@ -320,67 +380,106 @@ namespace ClawHub
             _loading = prev;
         }
 
-        private void ChkVrrCheckLogon_Changed(object sender, RoutedEventArgs e)
+        private async void ChkVrrCheckLogon_Changed(object sender, RoutedEventArgs e)
         {
-            if (_loading || _renderOnly) return;
-            Cfg.VrrCheckOnLogon = ChkVrrCheckLogon.IsChecked == true;
-            if (Cfg.VrrCheckOnLogon) EnsureAutostartEnabled();
-            Cfg.Save();
+            if (_loading || _renderOnly || IsBusy) return;
+            await RunBusyAsync(async () =>
+            {
+                Cfg.VrrCheckOnLogon = ChkVrrCheckLogon.IsChecked == true;
+                if (Cfg.VrrCheckOnLogon) await EnsureAutostartEnabledAsync();
+                Cfg.Save();
+            });
         }
 
-        private void BtnResInstall_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.InstallCustomResolutions()); RefreshDisplayStatus(); }
-        private void BtnResRemove_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.RemoveCustomResolutions()); RefreshDisplayStatus(); }
-        private void BtnColorApply_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.ApplyColorProfile6500K()); RefreshDisplayStatus(); }
-        private void BtnColorRestore_Click(object sender, RoutedEventArgs e) { ShowResult(DisplayEngine.RestoreColorProfile()); RefreshDisplayStatus(); }
+        private async void BtnResInstall_Click(object sender, RoutedEventArgs e) =>
+            await RunDisplayOperationAsync(DisplayEngine.InstallCustomResolutions);
+        private async void BtnResRemove_Click(object sender, RoutedEventArgs e)
+        {
+            if (IsBusy) return;
+            bool restore = _clawTweaks == ClawTweaksState.Patched;
+            if (restore && !await ShowDialogAsync(Lang.S("ClawTweaksRemoveTitle"), Lang.S("ClawTweaksRemoveConfirm"),
+                success: false, confirmation: true, acceptKey: "BtnResRemove")) return;
+
+            await RunDisplayOperationAsync(() =>
+            {
+                string? widgetMessage = null;
+                if (restore)
+                {
+                    var widget = ClawTweaksResolutionPatch.Change(restore: true);
+                    if (!widget.Ok) return widget;
+                    widgetMessage = widget.Message;
+                }
+
+                var result = DisplayEngine.RemoveCustomResolutions();
+                return (result.Ok, widgetMessage == null ? result.Message : widgetMessage + Environment.NewLine + result.Message);
+            });
+        }
+
+        private async void BtnClawTweaks_Click(object sender, RoutedEventArgs e)
+        {
+            if (IsBusy || !BtnClawTweaks.IsEnabled) return;
+            bool restore = _clawTweaks == ClawTweaksState.Patched;
+            if (!restore && !await ShowDialogAsync(Lang.S("ClawTweaksAdd"), Lang.S("ClawTweaksConfirm"),
+                success: false, confirmation: true, acceptKey: "ClawTweaksApplyButton")) return;
+            await RunDisplayOperationAsync(() => ClawTweaksResolutionPatch.Change(restore));
+        }
+        private async void BtnColorApply_Click(object sender, RoutedEventArgs e) =>
+            await RunDisplayOperationAsync(DisplayEngine.ApplyColorProfile6500K);
+        private async void BtnColorRestore_Click(object sender, RoutedEventArgs e) =>
+            await RunDisplayOperationAsync(DisplayEngine.RestoreColorProfile);
+
+        private Task RunDisplayOperationAsync(Func<(bool Ok, string Message)> operation) => RunBusyAsync(async () =>
+        {
+            var result = await Task.Run(operation);
+            await RefreshDisplayStatusAsync();
+            await ShowResultAsync(result);
+        });
 
         // ---- TAB 1: Sleep & Power ----
-        private bool RefreshSleepStatus()
+        private async Task<bool> RefreshSleepStatusAsync()
         {
             _loading = true;
             try
             {
-                _sleepCfg = SleepEngine.LoadConfig();
-                var snap = SleepEngine.Query(_sleepCfg);
+                var (cfg, snap, hibOn) = await Task.Run(() =>
+                {
+                    var cfg = SleepEngine.LoadConfig();
+                    return (cfg, SleepEngine.Query(cfg), SleepEngine.IsHibernateEnabled());
+                });
+                _sleepCfg = cfg;
                 if (!snap.Ok) return false;
                 _sleepLive = snap.Live;
+                _powerStatus = snap;
                 _wakeItems = snap.WakeSources;
 
-                bool hibOn = SleepEngine.IsHibernateEnabled();
                 PnlEnableHibernate.Visibility = hibOn ? Visibility.Collapsed : Visibility.Visible;
                 Hib10.IsEnabled = Hib30.IsEnabled = Hib1h.IsEnabled = Hib2h.IsEnabled = Hib3h.IsEnabled = hibOn;
                 BtnActHib.IsEnabled = hibOn;
-                ChkHybridSleep.IsEnabled = hibOn;
 
                 SyncTimerButtons();
-                BtnActSleep.IsChecked = _sleepLive.ButtonAction == 1;
-                BtnActHib.IsChecked = _sleepLive.ButtonAction == 2;
-                ChkStandbyNet.IsChecked = _sleepLive.Connectivity != 0;
-                ChkRtcWake.IsChecked = _sleepLive.RtcWake != 0;
-                ChkHybridSleep.IsChecked = _sleepLive.HybridSleep != 0;
 
-                if (snap.LastSleep != null && snap.LastSleep.Available)
+                var telemetry = snap.LastSleep;
+                if (telemetry.Available)
                 {
-                    double pct = snap.LastSleep.SleepSec > 0 ? snap.LastSleep.HwDripsSec * 100.0 / snap.LastSleep.SleepSec : 0;
-                    string src = snap.LastSleep.UnwantedWakes24h.Count > 0 ? snap.LastSleep.UnwantedWakes24h[0].Source : "-";
+                    string hardware = double.IsFinite(telemetry.HwDripsSec)
+                        ? $"{telemetry.HwDripsSec * 100.0 / telemetry.SleepSec:F1}%" : Lang.S("PowerUnavailable");
                     TxtLastSleep.Text = Lang.IsRu
-                        ? $"Последний сон: {snap.LastSleep.SleepSec / 60:F0} мин | аппаратный сон {pct:F1}% | переходов: {snap.LastSleep.DripsTransitions} | источник: {src}"
-                        : $"Last sleep: {snap.LastSleep.SleepSec / 60:F0} min | hardware sleep {pct:F1}% | transitions: {snap.LastSleep.DripsTransitions} | source: {src}";
-                    if (snap.LastSleep.UnwantedWakes24h.Count > 0)
-                    {
-                        var lines = snap.LastSleep.UnwantedWakes24h.Take(3)
-                            .Select(w => $"{w.Timestamp:HH:mm} {w.Source} ({w.Kind})");
-                        TxtLastSleepAlert.Text = (Lang.IsRu ? "Пробуждения за 24 ч: " : "Wakes in 24h: ") + string.Join("; ", lines);
-                        TxtLastSleepAlert.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        TxtLastSleepAlert.Visibility = Visibility.Collapsed;
-                    }
+                        ? $"Последний сон: {telemetry.SleepSec / 60:F0} мин | аппаратный сон {hardware} | переходов: {telemetry.DripsTransitions}"
+                        : $"Last sleep: {telemetry.SleepSec / 60:F0} min | hardware sleep {hardware} | transitions: {telemetry.DripsTransitions}";
                 }
+                else TxtLastSleep.Text = Lang.S("NoSleepLog");
+
+                var wakes = telemetry.UnwantedWakes24h;
+                TxtLastSleepAlert.Visibility = wakes.Count > 0 || !telemetry.WakeHistoryReadable
+                    ? Visibility.Visible : Visibility.Collapsed;
+                if (!telemetry.WakeHistoryReadable && wakes.Count == 0)
+                    TxtLastSleepAlert.Text = Lang.S("WakeHistoryUnavailable");
                 else
                 {
-                    TxtLastSleep.Text = Lang.S("NoSleepLog");
-                    TxtLastSleepAlert.Visibility = Visibility.Collapsed;
+                    var lines = wakes.Take(3).Select(w => $"{w.Timestamp:HH:mm} {w.Source} ({w.Kind})");
+                    TxtLastSleepAlert.Text = Lang.S("WakeHistory24h") + " " + string.Join("; ", lines);
+                    if (!telemetry.WakeHistoryReadable)
+                        TxtLastSleepAlert.Text += " " + Lang.S("WakeHistoryUnavailable");
                 }
 
                 BtnWakeDisable.IsEnabled = _wakeItems.Count > 0;
@@ -408,6 +507,23 @@ namespace ClawHub
             bool dc = PwrSrcDc.IsChecked == true;
             int slp = dc ? _sleepLive.DcSleepSec : _sleepLive.AcSleepSec;
             int hib = dc ? _sleepLive.DcHibSec : _sleepLive.AcHibSec;
+
+            int button = dc ? _sleepLive.BatteryButtonAction ?? _sleepLive.ButtonAction : _sleepLive.ButtonAction;
+            int? networkPolicy = dc ? _powerStatus.DcConnectivityPolicy : _powerStatus.AcConnectivityPolicy;
+            int network = networkPolicy ?? (dc ? _sleepLive.BatteryConnectivity ?? _sleepLive.Connectivity : _sleepLive.Connectivity);
+            int wakes = dc ? _sleepLive.BatteryRtcWake ?? _sleepLive.RtcWake : _sleepLive.RtcWake;
+            int hybrid = dc ? _sleepLive.BatteryHybridSleep ?? _sleepLive.HybridSleep : _sleepLive.HybridSleep;
+            BtnActSleep.IsChecked = button == 1;
+            BtnActHib.IsChecked = button == 2;
+            ChkStandbyNet.IsEnabled = _powerStatus.SupportsStandbyNetwork && networkPolicy == null;
+            ChkStandbyNet.IsChecked = _powerStatus.SupportsStandbyNetwork ? network switch { 0 => false, 1 => true, _ => null } : false;
+            ChkStandbyNet.ToolTip = !_powerStatus.SupportsStandbyNetwork ? Lang.S("PowerUnavailable")
+                : networkPolicy != null ? Lang.S("WindowsPolicy") : network == 2 ? Lang.S("WindowsManaged") : null;
+            ChkRtcWake.IsChecked = wakes switch { 0 => false, 1 => true, _ => null };
+            ChkRtcWake.ToolTip = wakes == 2 ? Lang.S("ImportantTimers") : null;
+            ChkHybridSleep.IsEnabled = _powerStatus.SupportsHybridSleep && BtnActHib.IsEnabled;
+            ChkHybridSleep.IsChecked = ChkHybridSleep.IsEnabled && hybrid != 0;
+            ChkHybridSleep.ToolTip = ChkHybridSleep.IsEnabled ? null : Lang.S("PowerUnavailable");
 
             RadioButton? slpBtn = slp switch { 0 => SlpOff, 300 => Slp5, 600 => Slp10, 1800 => Slp30, _ => null };
             foreach (var b in new[] { SlpOff, Slp5, Slp10, Slp30 }) b.IsChecked = b == slpBtn;
@@ -447,67 +563,89 @@ namespace ClawHub
             if (!_loading && SlpOff != null) SyncTimerButtons();
         }
 
-        private void ApplySleepSettings(SleepSettings s)
+        private Task ApplySleepSettingsAsync(SleepSettings s) => RunBusyAsync(async () =>
         {
-            var (ok, err) = SleepEngine.Apply(s);
-            if (!ok) MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+            var (ok, err) = await Task.Run(() => SleepEngine.Apply(s));
+            if (!ok) await ShowResultAsync((false, err ?? "Error"));
             else
             {
                 _sleepCfg.Settings = s.Clone();
                 SleepEngine.SaveConfig(_sleepCfg);
             }
-            RefreshSleepStatus();
-        }
+            await RefreshSleepStatusAsync();
+        });
 
-        private void SleepTimer_Click(object sender, RoutedEventArgs e)
+        private async void SleepTimer_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
+            if (IsBusy || _loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
             if (PwrSrcDc.IsChecked == true) _sleepLive.DcSleepSec = sec; else _sleepLive.AcSleepSec = sec;
-            ApplySleepSettings(_sleepLive);
+            await ApplySleepSettingsAsync(_sleepLive);
         }
 
-        private void HibTimer_Click(object sender, RoutedEventArgs e)
+        private async void HibTimer_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
+            if (IsBusy || _loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
             if (PwrSrcDc.IsChecked == true) _sleepLive.DcHibSec = sec; else _sleepLive.AcHibSec = sec;
-            ApplySleepSettings(_sleepLive);
+            await ApplySleepSettingsAsync(_sleepLive);
         }
 
-        private void BtnPowerAction_Click(object sender, RoutedEventArgs e)
+        private async void BtnPowerAction_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading) return;
-            _sleepLive.ButtonAction = BtnActHib.IsChecked == true ? 2 : 1;
-            ApplySleepSettings(_sleepLive);
+            if (IsBusy || _loading) return;
+            int action = BtnActHib.IsChecked == true ? 2 : 1;
+            if (PwrSrcDc.IsChecked == true) _sleepLive.BatteryButtonAction = action;
+            else _sleepLive.ButtonAction = action;
+            await ApplySleepSettingsAsync(_sleepLive);
         }
 
-        private void SleepFlag_Click(object sender, RoutedEventArgs e)
+        private async void SleepFlag_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading) return;
-            _sleepLive.Connectivity = ChkStandbyNet.IsChecked == true ? 1 : 0;
-            _sleepLive.RtcWake = ChkRtcWake.IsChecked == true ? 1 : 0;
-            _sleepLive.HybridSleep = ChkHybridSleep.IsChecked == true ? 1 : 0;
-            ApplySleepSettings(_sleepLive);
+            if (IsBusy || _loading) return;
+            bool battery = PwrSrcDc.IsChecked == true;
+            if (sender == ChkStandbyNet)
+            {
+                int value = ChkStandbyNet.IsChecked == true ? 1 : 0;
+                if (battery) _sleepLive.BatteryConnectivity = value;
+                else _sleepLive.Connectivity = value;
+            }
+            else if (sender == ChkRtcWake)
+            {
+                int value = ChkRtcWake.IsChecked == true ? 1 : 0;
+                if (battery) _sleepLive.BatteryRtcWake = value;
+                else _sleepLive.RtcWake = value;
+            }
+            else if (sender == ChkHybridSleep)
+            {
+                int value = ChkHybridSleep.IsChecked == true ? 1 : 0;
+                if (battery) _sleepLive.BatteryHybridSleep = value;
+                else _sleepLive.HybridSleep = value;
+            }
+            else return;
+            await ApplySleepSettingsAsync(_sleepLive);
         }
 
-        private void ChkSleepCheckLogon_Click(object sender, RoutedEventArgs e)
+        private async void ChkSleepCheckLogon_Click(object sender, RoutedEventArgs e)
         {
-            if (_loading || _renderOnly) return;
-            Cfg.SleepCheckOnLogon = ChkSleepCheckLogon.IsChecked == true;
-            if (Cfg.SleepCheckOnLogon) EnsureAutostartEnabled();
-            Cfg.Save();
+            if (_loading || _renderOnly || IsBusy) return;
+            await RunBusyAsync(async () =>
+            {
+                Cfg.SleepCheckOnLogon = ChkSleepCheckLogon.IsChecked == true;
+                if (Cfg.SleepCheckOnLogon) await EnsureAutostartEnabledAsync();
+                Cfg.Save();
+            });
         }
 
-        private void BtnEnableHibernate_Click(object sender, RoutedEventArgs e)
+        private async void BtnEnableHibernate_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
         {
-            var (ok, err) = SleepEngine.EnableHibernateElevated();
-            if (!ok) MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            RefreshSleepStatus();
-        }
+            var (ok, err) = await Task.Run(SleepEngine.EnableHibernateElevated);
+            if (!ok) await ShowResultAsync((false, err ?? "Error"));
+            await RefreshSleepStatusAsync();
+        });
 
-        private void BtnWakeDisable_Click(object sender, RoutedEventArgs e)
+        private async void BtnWakeDisable_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
         {
             if (_wakeItems.Count == 0) return;
-            var (ok, err, succeeded) = SleepEngine.DisableWakeSourcesElevated(_wakeItems, _sleepCfg);
+            var (ok, err, succeeded) = await Task.Run(() => SleepEngine.DisableWakeSourcesElevated(_wakeItems, _sleepCfg));
             if (succeeded.Count > 0)
             {
                 foreach (var w in _wakeItems)
@@ -518,70 +656,58 @@ namespace ClawHub
                 SleepEngine.SaveConfig(_sleepCfg);
             }
             if (!ok)
-                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            RefreshSleepStatus();
-        }
+                await ShowResultAsync((false, err ?? "Error"));
+            await RefreshSleepStatusAsync();
+        });
 
-        private void BtnWakeRestore_Click(object sender, RoutedEventArgs e)
+        private async void BtnWakeRestore_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
         {
             if (_sleepCfg.DisabledWakeSources.Count == 0) return;
-            var (ok, err, succeeded) = SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources, _sleepCfg);
+            var (ok, err, succeeded) = await Task.Run(() => SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources, _sleepCfg));
             if (succeeded.Count > 0)
             {
                 _sleepCfg.DisabledWakeSources.RemoveAll(d => succeeded.Contains(d.Id));
                 SleepEngine.SaveConfig(_sleepCfg);
             }
             if (!ok)
-                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            RefreshSleepStatus();
-        }
+                await ShowResultAsync((false, err ?? "Error"));
+            await RefreshSleepStatusAsync();
+        });
 
         private async void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(Lang.S("SleepResetConfirm"), "ClawHub", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-                return;
+            if (IsBusy || !await ShowDialogAsync(Lang.S("DialogResetTitle"), Lang.S("SleepResetConfirm"),
+                success: false, confirmation: true)) return;
 
-            BtnSleepReset.IsEnabled = false;
-            try
+            await RunBusyAsync(async () =>
             {
-                using var p = Process.Start(new ProcessStartInfo("powercfg.exe", "/restoredefaultschemes")
+                int? code = await Task.Run(() =>
                 {
-                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                    using var process = Process.Start(new ProcessStartInfo("powercfg.exe", "/restoredefaultschemes")
+                    {
+                        UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    if (process == null) return (int?)null;
+                    process.WaitForExit();
+                    return process.ExitCode;
                 });
-                if (p == null)
-                {
-                    MessageBox.Show(Lang.S("UacFail"), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-
-                int code = await System.Threading.Tasks.Task.Run(() => { p.WaitForExit(); return p.ExitCode; });
                 if (code != 0)
                 {
-                    MessageBox.Show(Lang.F("ExitCodeErr", code), "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    await ShowResultAsync((false, code is int error ? Lang.F("ExitCodeErr", error) : Lang.S("UacFail")));
                     return;
                 }
 
                 Cfg.SleepCheckOnLogon = false;
-                bool prev = _loading;
                 _loading = true;
                 ChkSleepCheckLogon.IsChecked = false;
-                _loading = prev;
+                _loading = false;
                 Cfg.Save();
-
-                if (RefreshSleepStatus())
+                if (await RefreshSleepStatusAsync())
                 {
                     _sleepCfg.Settings = _sleepLive.Clone();
                     SleepEngine.SaveConfig(_sleepCfg);
                 }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            finally
-            {
-                BtnSleepReset.IsEnabled = true;
-            }
+            });
         }
 
         // ---- TAB 2: Ambilight ----
@@ -605,13 +731,6 @@ namespace ClawHub
             AmbChanged(sender, e);
         }
 
-        private void BtnSwatch_Click(object sender, RoutedEventArgs e)
-        {
-            if (_loading || _renderOnly || sender is not Button b || b.Tag is not string hex) return;
-            Cfg.Ambilight.ButtonsColor = hex;
-            AmbChanged(sender, e);
-        }
-
         private void AmbChanged(object sender, RoutedEventArgs e) => ApplyAmbilightLive(save: true);
 
         private void ApplyAmbilightLive(bool save)
@@ -623,6 +742,7 @@ namespace ClawHub
                 : AmbStatic.IsChecked == true ? LightMode.Static
                 : AmbButtons.IsChecked == true ? LightMode.Buttons
                 : LightMode.Ambient;
+            a.ButtonsOnly = ChkAmbButtonsOnly.IsChecked == true;
             a.Fps = AmbFps15.IsChecked == true ? 15 : AmbFps60.IsChecked == true ? 60 : 30;
             a.BrightnessSource = AmbBrightManual.IsChecked == true ? BrightnessSource.Manual : BrightnessSource.Display;
             a.Brightness = (int)SldAmbBright.Value;
@@ -647,19 +767,12 @@ namespace ClawHub
             SldAmbSmooth.IsEnabled = !isStatic && !isButtons;
             AmbColorRow.Visibility = (isStatic || isButtons) ? Visibility.Visible : Visibility.Collapsed;
             PickLeftCtrl.Visibility = isStatic ? Visibility.Visible : Visibility.Collapsed;
-            BtnJoyCon.Visibility = isStatic ? Visibility.Visible : Visibility.Collapsed;
-            AmbSwatches.Visibility = isButtons ? Visibility.Visible : Visibility.Collapsed;
+            AmbButtonsOnlyRow.Visibility = isButtons ? Visibility.Visible : Visibility.Collapsed;
+            ChkAmbButtonsOnly.IsChecked = a.ButtonsOnly;
+            PickLeftCtrl.Caption = Lang.S("ColorLeftStick");
+            PickRightCtrl.Caption = Lang.S(isButtons ? "ColorButtons" : "ColorRightStick");
             PickLeftCtrl.SetHex(a.StaticLeft ?? a.StaticColor);
             PickRightCtrl.SetHex(isButtons ? (a.ButtonsColor ?? a.StaticColor) : (a.StaticRight ?? a.StaticColor));
-        }
-
-        private void BtnJoyCon_Click(object sender, RoutedEventArgs e)
-        {
-            AmbStatic.IsChecked = true;
-            Cfg.Ambilight.Mode = LightMode.Static;
-            Cfg.Ambilight.StaticLeft = AmbilightSettings.JoyConBlue;
-            Cfg.Ambilight.StaticRight = AmbilightSettings.JoyConRed;
-            AmbChanged(sender, e);
         }
 
         private void UpdateAmbilightPreview()
@@ -685,25 +798,33 @@ namespace ClawHub
                     : (Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)"),
                 EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание захвата экрана..." : "Waiting for screen capture...",
                 EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw не найден" : "MSI Claw controller not found",
-                _ when eng.Settings.Mode == LightMode.Buttons => Lang.IsRu ? "Работает: подсветка кнопок ABXY" : "Running: ABXY button lighting",
+                _ when eng.Settings.Mode == LightMode.Buttons => eng.Settings.ButtonsOnly
+                    ? (Lang.IsRu ? "Работает: подсветка кнопок ABXY" : "Running: ABXY button lighting")
+                    : (Lang.IsRu ? "Работает: статичная подсветка стиков и ABXY" : "Running: static stick and ABXY lighting"),
                 _ when eng.Settings.Mode == LightMode.Static => Lang.IsRu ? "Работает: статический цвет" : "Running: static color",
                 _ => Lang.IsRu ? "Работает: захват экрана и подсветка" : "Running: screen capture & lighting"
             };
         }
 
         // ---- TAB 3: Input & System ----
-        private void ChkInputOption_Changed(object sender, RoutedEventArgs e)
+        private async void ChkInputOption_Changed(object sender, RoutedEventArgs e)
         {
-            if (_loading || _renderOnly) return;
-            if (sender == ChkAutoRotate && ChkAutoRotate.IsChecked == true && !InputEngine.IsAutoRotateProvisioned())
+            if (_loading || _renderOnly || IsBusy) return;
+            await RunBusyAsync(async () =>
             {
-                if (!InputEngine.ProvisionAutoRotateElevated())
+                if (sender == ChkAutoRotate && ChkAutoRotate.IsChecked == true &&
+                    !await Task.Run(() => InputEngine.IsAutoRotateProvisioned() || InputEngine.ProvisionAutoRotateElevated()))
                 {
                     _loading = true;
                     ChkAutoRotate.IsChecked = false;
                     _loading = false;
                 }
-            }
+                SaveInputOptions();
+            });
+        }
+
+        private void SaveInputOptions()
+        {
             Cfg.HapticsEnabled = ChkHaptics.IsChecked == true;
             PnlHapticStrength.IsEnabled = Cfg.HapticsEnabled;
             Cfg.ExplorerNavEnabled = ChkExplorerNav.IsChecked == true;
@@ -723,27 +844,37 @@ namespace ClawHub
             AppRef.Input?.Pulse();
         }
 
-        private void BtnTestPulse_Click(object sender, RoutedEventArgs e) => AppRef.Input?.Pulse();
+        private async void BtnTestPulse_Click(object sender, RoutedEventArgs e)
+        {
+            if (AppRef.Input?.Pulse() == false)
+                await ShowResultAsync((false, Lang.IsRu
+                    ? "Windows не обнаружила доступный XInput-контроллер с вибрацией."
+                    : "Windows did not find an available XInput controller with vibration."));
+        }
 
         private void BtnOptimizeGitHub_Click(object sender, RoutedEventArgs e) =>
             Process.Start(new ProcessStartInfo("https://github.com/carbonumbrella/optimize-handheld") { UseShellExecute = true });
 
-        private void ChkAutostart_Changed(object sender, RoutedEventArgs e)
+        private async void ChkAutostart_Changed(object sender, RoutedEventArgs e)
         {
-            if (_loading || _renderOnly) return;
+            if (_loading || _renderOnly || IsBusy) return;
             bool on = ChkAutostart.IsChecked == true;
-            bool ok = on
-                ? (!string.IsNullOrEmpty(Environment.ProcessPath) && LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities"))
-                : LogonTask.Delete();
-            if (!ok)
+            await RunBusyAsync(async () =>
             {
-                _loading = true;
-                ChkAutostart.IsChecked = !on;
-                _loading = false;
-                return;
-            }
-            Cfg.Autostart = on;
-            Cfg.Save();
+                bool ok = await Task.Run(() => on
+                    ? (!string.IsNullOrEmpty(Environment.ProcessPath) &&
+                       LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities"))
+                    : LogonTask.Delete());
+                if (!ok)
+                {
+                    _loading = true;
+                    ChkAutostart.IsChecked = !on;
+                    _loading = false;
+                    return;
+                }
+                Cfg.Autostart = on;
+                Cfg.Save();
+            });
         }
 
         private void ChkMinToTray_Changed(object sender, RoutedEventArgs e)
@@ -753,9 +884,62 @@ namespace ClawHub
             Cfg.Save();
         }
 
-        private static void ShowResult((bool Ok, string Message) res)
+        private Task<bool> ShowResultAsync((bool Ok, string Message) result) =>
+            ShowDialogAsync(Lang.S(result.Ok ? "DialogSuccess" : "DialogError"),
+                result.Message, result.Ok, confirmation: false);
+
+        internal void DismissDialogForExit() => _dialogResponse?.TrySetResult(false);
+
+        private async Task<bool> ShowDialogAsync(string title, string message, bool success, bool confirmation, string? acceptKey = null)
         {
-            MessageBox.Show(res.Message, "ClawHub", MessageBoxButton.OK, res.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            if (AppRef.ExitRequested) return false;
+            var response = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var previousFocus = Keyboard.FocusedElement;
+            bool restoreBusyOverlay = BusyOverlay.Visibility == Visibility.Visible;
+            _dialogResponse = response;
+            BusyOverlay.Visibility = Visibility.Collapsed;
+            WindowContent.IsEnabled = false;
+            DialogTitle.Text = title;
+            DialogMessage.Text = message;
+            DialogGlyph.Text = success ? "✓" : "!";
+            string brush = success ? "Ok" : "Danger";
+            DialogGlyph.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            DialogIcon.SetResourceReference(Border.BorderBrushProperty, brush);
+            DialogAccept.Content = Lang.S(acceptKey ?? (confirmation ? "DialogReset" : "DialogOk"));
+            DialogCancel.Visibility = confirmation ? Visibility.Visible : Visibility.Collapsed;
+            DialogOverlay.Visibility = Visibility.Visible;
+            (confirmation ? DialogCancel : DialogAccept).Focus();
+            try
+            {
+                return await response.Task;
+            }
+            finally
+            {
+                DialogOverlay.Visibility = Visibility.Collapsed;
+                _dialogResponse = null;
+                WindowContent.IsEnabled = !_operationRunning;
+                if (_operationRunning && restoreBusyOverlay)
+                {
+                    BusyOverlay.Visibility = Visibility.Visible;
+                    BusyOverlay.Focus();
+                }
+                if (!_operationRunning)
+                {
+                    if (IsActive && previousFocus is UIElement { IsEnabled: true, IsVisible: true })
+                        Keyboard.Focus(previousFocus);
+                    AppRef.CompleteWindowOperation();
+                }
+            }
+        }
+
+        private void DialogAccept_Click(object sender, RoutedEventArgs e) => _dialogResponse?.TrySetResult(true);
+        private void DialogCancel_Click(object sender, RoutedEventArgs e) => _dialogResponse?.TrySetResult(false);
+
+        private void DialogOverlay_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            _dialogResponse?.TrySetResult(false);
         }
     }
 }

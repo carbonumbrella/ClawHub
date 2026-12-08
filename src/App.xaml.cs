@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -34,6 +35,7 @@ namespace ClawHub
         private static extern bool UnregisterPowerSettingNotification(IntPtr Handle);
 
         private Mutex? _mutex;
+        private bool _ownsMutex;
         private EventWaitHandle? _showEvent, _quitEvent;
         private RegisteredWaitHandle? _showWait, _quitWait;
         private NotifyIcon? _tray;
@@ -43,7 +45,9 @@ namespace ClawHub
         private HwndSource? _powerHwnd;
         private IntPtr _powerNotify;
         private long _ignoreWatcherUntilTick;
-        private bool _exiting;
+        private bool _exiting, _showingWindow, _exitPending, _reloadPending;
+        internal bool ExitRequested => _exitPending || _exiting;
+        internal Task LogonChecks { get; private set; } = Task.CompletedTask;
 
         public HubSettings Config { get; private set; } = null!;
         public AmbilightEngine? Ambilight { get; private set; }
@@ -53,10 +57,23 @@ namespace ClawHub
         {
             base.OnStartup(e);
 
+            if (e.Args is ["--patch-clawtweaks-resolutions"] or ["--restore-clawtweaks-resolutions"])
+            {
+                Shutdown(ClawTweaksResolutionPatch.RunElevated(e.Args[0] == "--restore-clawtweaks-resolutions"));
+                return;
+            }
+
+            if (e.Args is ["--install-color-profile"] or ["--uninstall-color-profile"])
+            {
+                try { Shutdown(DisplayEngine.RegisterColorProfileElevated(e.Args[0] == "--install-color-profile")); }
+                catch (Exception ex) { Shutdown(ex is UnauthorizedAccessException ? 5 : 1); }
+                return;
+            }
+
             if (e.Args.Length >= 2 && e.Args[0] == "--render")
             {
                 Config = new HubSettings();
-                Theme.Apply(Resources, false);
+                ApplyTheme(Config.ThemeMode);
                 Lang.Apply(Resources, Config.Language);
                 RenderAllTabs(e.Args[1]);
                 Shutdown(0);
@@ -72,7 +89,7 @@ namespace ClawHub
                     : LogonTask.Delete();
                 if (ok)
                 {
-                    var cfg = HubSettings.Load();
+                    var cfg = HubSettings.LoadForStartup();
                     cfg.Autostart = on;
                     cfg.Save();
                 }
@@ -83,37 +100,40 @@ namespace ClawHub
             bool quit = Array.Exists(e.Args, a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase));
             bool startInTray = Array.Exists(e.Args, a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
 
-            _mutex = new Mutex(true, MutexName, out bool createdNew);
-            if (!createdNew)
+            // Publish the command events before taking the singleton mutex so early launches can signal them.
+            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            _quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+            _mutex = new Mutex(false, MutexName);
+            try { _ownsMutex = _mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { _ownsMutex = true; }
+
+            if (!_ownsMutex)
             {
                 if (quit)
                 {
-                    try { using var ev = EventWaitHandle.OpenExisting(QuitEventName); ev.Set(); } catch { }
-                    try { _mutex.WaitOne(5000); } catch (AbandonedMutexException) { }
+                    _quitEvent.Set();
+                    try { _ownsMutex = _mutex.WaitOne(5000); }
+                    catch (AbandonedMutexException) { _ownsMutex = true; }
                 }
                 else if (!startInTray)
                 {
-                    try { using var ev = EventWaitHandle.OpenExisting(ShowEventName); ev.Set(); } catch { }
+                    _showEvent.Set();
                 }
-                Shutdown(0);
+                Shutdown(quit && !_ownsMutex ? 1 : 0);
                 return;
             }
 
             if (quit)
             {
-                _mutex.ReleaseMutex();
-                _mutex.Dispose();
                 Shutdown(0);
                 return;
             }
 
-            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-            _quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
             _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) => Dispatcher.BeginInvoke(ShowWindow), null, -1, false);
             _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitEvent, (_, _) => Dispatcher.BeginInvoke(ExitApp), null, -1, false);
 
             HubSettings.Saved += () => Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 800);
-            Config = HubSettings.Load();
+            Config = HubSettings.LoadForStartup();
             ApplyTheme(Config.ThemeMode);
             Lang.Apply(Resources, Config.Language);
 
@@ -121,7 +141,7 @@ namespace ClawHub
             Input = new InputEngine(Config);
 
             if (startInTray)
-                RunLogonChecks();
+                LogonChecks = RunLogonChecksAsync();
 
             SetupTray();
             SetupPowerListener();
@@ -150,9 +170,7 @@ namespace ClawHub
             _win?.RefreshAllTexts();
         }
 
-        private void RunLogonChecks()
-        {
-            ThreadPool.QueueUserWorkItem(_ =>
+        private Task RunLogonChecksAsync() => Task.Run(() =>
             {
                 try
                 {
@@ -168,10 +186,12 @@ namespace ClawHub
                         };
                         uint curHz = DisplayEngine.GetCurrentRefreshHz();
                         uint targetHz = want60 ? 60u : 120u;
-                        if (curHz != 0 && curHz != targetHz) DisplayEngine.SetRefreshHz(targetHz);
-                        bool lfcMismatch = expected != VrrMode.Off && snap.D3dOk && snap.LfcEnabled != Config.VrrExpectedLfc;
-                        if (snap.DetectedMode != expected || lfcMismatch)
-                            ArcSyncEngine.Apply(expected, Config.VrrExpectedLfc);
+                        bool lfcMismatch = expected != VrrMode.Off && !snap.MatchesLfc(Config.VrrExpectedLfc);
+                        if (snap.DetectedMode != expected || lfcMismatch || curHz != targetHz)
+                        {
+                            var result = ArcSyncEngine.Apply(expected, Config.VrrExpectedLfc, targetHz);
+                            if (!result.Ok) ArcSyncEngine.Log(result.Message);
+                        }
                     }
                 }
                 catch { }
@@ -182,13 +202,12 @@ namespace ClawHub
                     {
                         var sleepCfg = SleepEngine.LoadConfig();
                         var snap = SleepEngine.Query(sleepCfg);
-                        if (!snap.Live.Matches(sleepCfg.Settings))
+                        if (snap.Ok && !snap.Live.Matches(sleepCfg.Settings))
                             SleepEngine.Apply(sleepCfg.Settings);
                     }
                 }
                 catch { }
             });
-        }
 
         private void SetupTray()
         {
@@ -215,22 +234,36 @@ namespace ClawHub
 
         public void ShowWindow()
         {
-            if (_win == null)
+            if (!Dispatcher.CheckAccess())
             {
-                _win = new MainWindow();
-                MainWindow = _win;
+                Dispatcher.BeginInvoke(ShowWindow);
+                return;
             }
-            if (!_win.IsVisible) _win.Show();
-            if (_win.WindowState == WindowState.Minimized) _win.WindowState = WindowState.Normal;
-            _win.Topmost = true;
-            _win.Topmost = false;
-            _win.Activate();
-            _win.Focus();
+
+            if (_exiting || _exitPending || _showingWindow) return;
+            _showingWindow = true;
+            try
+            {
+                if (_win == null)
+                {
+                    _win = new MainWindow();
+                    MainWindow = _win;
+                }
+                if (!_win.IsVisible) _win.Show();
+                if (_win.WindowState == WindowState.Minimized) _win.WindowState = WindowState.Normal;
+                _win.Activate();
+            }
+            finally { _showingWindow = false; }
         }
 
         public void HandleWindowClosing(System.ComponentModel.CancelEventArgs e)
         {
             if (_exiting) return;
+            if (_win?.IsBusy == true)
+            {
+                e.Cancel = true;
+                return;
+            }
             if (Config.MinimizeToTray)
             {
                 e.Cancel = true;
@@ -283,19 +316,7 @@ namespace ClawHub
                 {
                     if (Environment.TickCount64 < Interlocked.Read(ref _ignoreWatcherUntilTick)) return;
                     Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 400);
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        try
-                        {
-                            Config = HubSettings.Load();
-                            if (Ambilight != null) Ambilight.Settings = Config.Ambilight.Clone();
-                            if (Input != null) Input.UpdateSettings(Config);
-                            ApplyTheme(Config.ThemeMode);
-                            RefreshLanguage();
-                            _win?.ReloadFromExternalConfig();
-                        }
-                        catch { }
-                    });
+                    Dispatcher.BeginInvoke(ReloadConfig);
                 }
                 _cfgWatcher.Changed += OnChange;
                 _cfgWatcher.Renamed += OnChange;
@@ -303,9 +324,44 @@ namespace ClawHub
             catch { }
         }
 
+        private void ReloadConfig()
+        {
+            if (_exiting || _exitPending) return;
+            if (_win?.IsBusy == true)
+            {
+                _reloadPending = true;
+                return;
+            }
+
+            try
+            {
+                Config = HubSettings.Load();
+                if (Ambilight != null) Ambilight.Settings = Config.Ambilight.Clone();
+                if (Input != null) Input.UpdateSettings(Config);
+                ApplyTheme(Config.ThemeMode);
+                _win?.ReloadFromExternalConfig();
+                RefreshLanguage();
+            }
+            catch { }
+        }
+
+        internal void CompleteWindowOperation()
+        {
+            if (_exitPending) ExitApp();
+            else if (_reloadPending)
+            {
+                _reloadPending = false;
+                ReloadConfig();
+            }
+        }
+
         public void ExitApp()
         {
             if (_exiting) return;
+            _exitPending = true;
+            _win?.DismissDialogForExit();
+            if (_win?.IsBusy == true) return;
+
             _exiting = true;
             try { _showWait?.Unregister(null); } catch { }
             try { _quitWait?.Unregister(null); } catch { }
@@ -315,11 +371,19 @@ namespace ClawHub
             try { Ambilight?.Dispose(); } catch { }
             try { Input?.Dispose(); } catch { }
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
-            try { _showEvent?.Dispose(); } catch { }
-            try { _quitEvent?.Dispose(); } catch { }
-            try { _mutex?.ReleaseMutex(); } catch { }
-            try { _mutex?.Dispose(); } catch { }
             Shutdown(0);
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            try { base.OnExit(e); }
+            finally
+            {
+                _showEvent?.Dispose();
+                _quitEvent?.Dispose();
+                if (_ownsMutex) _mutex?.ReleaseMutex();
+                _mutex?.Dispose();
+            }
         }
 
         private static void RenderAllTabs(string outDir)

@@ -300,6 +300,9 @@ begin
                      ((LegacyApps[I].Path2 = '') or BackupLegacyLocalConfigs(LegacyApps[I].Path2, 'kbdhaptic-programs'))
     else
       BackedUp[I] := BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
+    if BackedUp[I] and (LegacyApps[I].Name <> 'kbdhaptic') then
+      BackedUp[I] := BackupLegacyLocalConfigs(
+        ExpandConstant('{userappdata}\' + LegacyApps[I].Name), LegacyApps[I].Name + '-roaming');
     if not BackedUp[I] then Continue;
 
     if (LegacyApps[I].Name <> 'kbdhaptic') and DirExists(LegacyApps[I].Path1) then

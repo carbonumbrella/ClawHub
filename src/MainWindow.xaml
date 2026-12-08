@@ -60,8 +60,9 @@
         </Style>
     </Window.Resources>
 
-    <Border Style="{StaticResource Frame}">
-        <Grid Margin="20,14,20,16">
+    <Grid>
+        <Border Style="{StaticResource Frame}">
+        <Grid x:Name="WindowContent" Margin="20,14,20,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -76,7 +77,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="ClawHub" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtVersion" Text="v0.9.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtVersion" Text="v0.9.3" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnTheme" Content="{DynamicResource Str_ThemeBtn}" Style="{StaticResource Flat}" Click="BtnTheme_Click" Margin="0,0,6,0" Padding="10,5"/>
@@ -168,6 +169,22 @@
                                         <Button x:Name="BtnResInstall" Content="{DynamicResource Str_BtnResInstall}" Style="{StaticResource Flat}" Click="BtnResInstall_Click" Margin="0,0,8,0"/>
                                         <Button x:Name="BtnResRemove" Content="{DynamicResource Str_BtnResRemove}" Style="{StaticResource Flat}" Click="BtnResRemove_Click"/>
                                     </StackPanel>
+                                    <Border x:Name="ClawTweaksRow" Visibility="Collapsed" BorderThickness="0,1,0,0"
+                                            BorderBrush="{DynamicResource Border}" Margin="0,12,0,0" Padding="0,12,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <TextBlock Text="ClawTweaks" FontWeight="SemiBold" FontSize="12"/>
+                                                <TextBlock x:Name="TxtClawTweaksStatus" Foreground="{DynamicResource Sub}"
+                                                           FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                            <Button x:Name="BtnClawTweaks" Grid.Column="1" Style="{StaticResource Flat}"
+                                                    IsEnabled="False" VerticalAlignment="Center" Click="BtnClawTweaks_Click"/>
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 
@@ -256,21 +273,21 @@
                                         </UniformGrid>
                                     </Border>
                                     <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkStandbyNet" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <CheckBox x:Name="ChkStandbyNet" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_StandbyNet}" FontSize="12" VerticalAlignment="Center"/>
                                             <local:HelpTip Text="{DynamicResource Str_TipStandbyNet}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkRtcWake" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <CheckBox x:Name="ChkRtcWake" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_RtcWake}" FontSize="12" VerticalAlignment="Center"/>
                                             <local:HelpTip Text="{DynamicResource Str_TipRtcWake}"/>
                                         </StackPanel>
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkHybridSleep" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
+                                        <CheckBox x:Name="ChkHybridSleep" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_HybridSleep}" FontSize="12" VerticalAlignment="Center"/>
                                             <local:HelpTip Text="{DynamicResource Str_TipHybridSleep}"/>
@@ -350,15 +367,14 @@
                                     </StackPanel>
                                     <StackPanel x:Name="AmbColorRow" Orientation="Horizontal" Margin="0,0,0,8">
                                         <local:ColorPicker x:Name="PickLeftCtrl" Margin="0,0,8,0"/>
-                                        <local:ColorPicker x:Name="PickRightCtrl" Margin="0,0,8,0"/>
-                                        <Button x:Name="BtnJoyCon" Content="{DynamicResource Str_BtnJoyCon}" Style="{StaticResource Flat}" Click="BtnJoyCon_Click"/>
-                                        <StackPanel x:Name="AmbSwatches" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                                            <Button Tag="#FFFFFF" Background="#FFFFFF" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#FFFFFF"/>
-                                            <Button Tag="#3E7BFA" Background="#3E7BFA" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#3E7BFA"/>
-                                            <Button Tag="#107C10" Background="#107C10" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#107C10"/>
-                                            <Button Tag="#FF3C28" Background="#FF3C28" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#FF3C28"/>
-                                            <Button Tag="#A855F7" Background="#A855F7" Style="{StaticResource SwatchBtn}" Margin="0,0,6,0" Click="BtnSwatch_Click" ToolTip="#A855F7"/>
-                                            <Button Tag="#F59E0B" Background="#F59E0B" Style="{StaticResource SwatchBtn}" Click="BtnSwatch_Click" ToolTip="#F59E0B"/>
+                                        <local:ColorPicker x:Name="PickRightCtrl"/>
+                                        <StackPanel x:Name="AmbButtonsOnlyRow" Visibility="Collapsed" Orientation="Horizontal"
+                                                    Margin="14,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="TxtAmbButtonsOnly" Text="{DynamicResource Str_AmbButtonsOnly}"
+                                                       FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <CheckBox x:Name="ChkAmbButtonsOnly" Style="{StaticResource Switch}" IsChecked="True"
+                                                      AutomationProperties.LabeledBy="{Binding ElementName=TxtAmbButtonsOnly}"
+                                                      ToolTip="{DynamicResource Str_AmbButtonsOnlyTip}" Click="AmbChanged"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <TextBlock x:Name="TxtAmbStatus" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
@@ -367,7 +383,18 @@
 
                             <!-- Live LED preview strip -->
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
-                                <UniformGrid x:Name="LedPreviewGrid" Rows="1" Height="22"/>
+                                <Grid Height="18" FlowDirection="LeftToRight">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="4*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="4*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <UniformGrid x:Name="LeftStickPreview" Grid.Column="0" Rows="1" Columns="4"/>
+                                    <UniformGrid x:Name="RightStickPreview" Grid.Column="2" Rows="1" Columns="4"/>
+                                    <UniformGrid x:Name="ButtonsPreview" Grid.Column="4" Rows="1" Columns="1"/>
+                                </Grid>
                             </Border>
                         </StackPanel>
 
@@ -495,5 +522,63 @@
                 </ScrollViewer>
             </Grid>
         </Grid>
-    </Border>
+        </Border>
+        <Border x:Name="BusyOverlay" Style="{StaticResource WindowOutline}" Visibility="Collapsed" Background="#88000000"
+                Focusable="True" KeyboardNavigation.TabNavigation="None">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="240"
+                    Padding="28,23" CornerRadius="18" BorderThickness="1"
+                    BorderBrush="{DynamicResource Border}" Background="{DynamicResource Card}">
+                <StackPanel>
+                    <Grid Width="38" Height="38" Margin="0,0,0,14">
+                        <Ellipse Stroke="{DynamicResource Border}" StrokeThickness="3"/>
+                        <Path x:Name="BusySpinner" Stroke="{DynamicResource Accent}" StrokeThickness="3"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M 19,1.5 A 17.5,17.5 0 0 1 36.5,19"
+                              RenderTransformOrigin="0.5,0.5">
+                            <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
+                        </Path>
+                    </Grid>
+                    <TextBlock Text="{DynamicResource Str_BusyWorking}" TextAlignment="Center"
+                               FontSize="15" FontWeight="SemiBold"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Border>
+        </Border>
+        <Border x:Name="DialogOverlay" Style="{StaticResource WindowOutline}" Visibility="Collapsed" Background="#AA000000"
+                KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="DialogOverlay_KeyDown">
+            <Border Width="450" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Padding="22" CornerRadius="18" BorderThickness="1"
+                    Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Border x:Name="DialogIcon" Width="36" Height="36" CornerRadius="10"
+                            Background="{DynamicResource Bg}" BorderThickness="1" Margin="0,0,14,0">
+                        <TextBlock x:Name="DialogGlyph" FontSize="18" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="DialogTitle" Grid.Column="1" FontSize="17" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    <ScrollViewer Grid.Row="1" Grid.Column="1" MaxHeight="200"
+                                  VerticalScrollBarVisibility="Auto" Margin="0,6,0,20">
+                        <TextBlock x:Name="DialogMessage" Foreground="{DynamicResource Fg}"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
+                    </ScrollViewer>
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" HorizontalAlignment="Right" Orientation="Horizontal">
+                        <Button x:Name="DialogCancel" Content="{DynamicResource Str_DialogCancel}"
+                                Style="{StaticResource Flat}" MinWidth="96" Margin="0,0,8,0" Click="DialogCancel_Click"/>
+                        <Button x:Name="DialogAccept" Style="{StaticResource Flat}" MinWidth="96"
+                                Click="DialogAccept_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+    </Grid>
 </Window>

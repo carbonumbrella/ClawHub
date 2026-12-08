@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Management;
 using System.Threading;
@@ -71,6 +71,7 @@ namespace ClawHub
             float[]? targets = null;
             byte[]? lastSent = null; int lastBright = -1;
             bool dark = false;
+            LightMode? lastMode = null;
             var sw = Stopwatch.StartNew();
             try
             {
@@ -90,16 +91,23 @@ namespace ClawHub
                         continue;
                     }
                     dark = false;
-                    int fps = battery && s.OnBattery == BatteryPolicy.Eco ? Math.Min(s.Fps, 10) : s.Fps;
-                    long frameStart = sw.ElapsedMilliseconds;
-
-                    if (s.Mode is LightMode.Static or LightMode.Buttons)
+                    if (lastMode != s.Mode)
                     {
-                        targets = s.Mode == LightMode.Buttons
-                            ? ButtonsTargets(s.ButtonsColor ?? s.StaticColor)
-                            : StaticTargets(s.StaticLeft ?? s.StaticColor, s.StaticRight ?? s.StaticColor);
+                        lastMode = s.Mode;
+                        targets = null;
+                    }
+                    bool staticMode = s.Mode is LightMode.Static or LightMode.Buttons;
+                    bool buttonsOnly = s.Mode == LightMode.Buttons && s.ButtonsOnly;
+                    int modeFps = staticMode ? 20 : Math.Clamp(s.Fps, 5, 60);
+                    int fps = battery && s.OnBattery == BatteryPolicy.Eco ? Math.Min(modeFps, 10) : modeFps;
+                    long frameStart = sw.ElapsedTicks;
+                    long frameTicks = (Stopwatch.Frequency + fps - 1) / fps;
+
+                    if (staticMode)
+                    {
+                        targets = StaticTargets(s);
+                        if (buttonsOnly) Array.Clear(Current, 0, 24);
                         Status = EngineStatus.None;  // header shows only pauses and problems
-                        _stop.Wait(50);
                     }
                     else
                     {
@@ -118,7 +126,11 @@ namespace ClawHub
                         }
                     }
                     if (!_run) break;
-                    if (targets == null) continue;
+                    if (targets == null)
+                    {
+                        WaitForFrame(sw, frameStart, frameTicks);
+                        continue;
+                    }
 
                     // Smoothing with deadband (from the Python version): move toward the target only when the
                     // change is visible, snap tiny tails so values settle and USB writes stop.
@@ -136,7 +148,7 @@ namespace ClawHub
                     var bytes = new byte[27];
                     for (int i = 0; i < 27; i++) bytes[i] = (byte)Math.Clamp((int)Current[i], 0, 255);
                     if (s.Mode is LightMode.Ambient or LightMode.Vibrant) AbxyCurve(bytes);  // the scene's light on the button color
-                    bright = AbxyBrightness(bytes, bright, s.Mode == LightMode.Buttons);  // the screen's brightness, every mode
+                    bright = AbxyBrightness(bytes, bright, buttonsOnly);  // the screen's brightness, every mode
                     if (lastSent == null || bright != lastBright || !bytes.AsSpan().SequenceEqual(lastSent))
                     {
                         if (_leds.Write(bytes, bright))
@@ -147,10 +159,7 @@ namespace ClawHub
                         else { Status = EngineStatus.LedNotFound; AmbilightLog.Write("HID write failed"); _stop.Wait(1000); }
                     }
 
-                    // While colors are still easing toward the target keep ticking at the frame rate;
-                    // the capture call itself blocks until the screen changes.
-                    int spent = (int)(sw.ElapsedMilliseconds - frameStart), budget = 1000 / fps;
-                    if (maxDiff >= 3f && spent < budget) _stop.Wait(budget - spent);
+                    WaitForFrame(sw, frameStart, frameTicks);
                 }
             }
             finally
@@ -158,6 +167,13 @@ namespace ClawHub
                 try { _leds.Off(); } catch { }
                 try { _leds.Dispose(); } catch { }
             }
+        }
+
+        private void WaitForFrame(Stopwatch clock, long start, long frameTicks)
+        {
+            long remaining = frameTicks - (clock.ElapsedTicks - start);
+            if (remaining > 0)
+                _stop.Wait((int)Math.Ceiling(1000.0 * remaining / Stopwatch.Frequency));
         }
 
         // The ABXY LED is dimmer than the stick rings (tuned by eye on the Claw 8 AI+, 2026-11-06). Its light follows a
@@ -193,35 +209,29 @@ namespace ClawHub
             return (int)Math.Round(lifted * 100);
         }
 
-        /// <summary>LEDs 4..7 = left stick, 0..3 + 8 = right stick and ABXY (Joy-Con style split).</summary>
-        static float[] StaticTargets(string left, string right)
+        // The helper's LED order is right stick, left stick, then ABXY.
+        private static float[] StaticTargets(AmbilightSettings settings)
         {
-            var t = new float[27];
-            try
+            bool buttonsMode = settings.Mode == LightMode.Buttons;
+            bool buttonsOnly = buttonsMode && settings.ButtonsOnly;
+            var left = buttonsOnly ? System.Drawing.Color.Black : ParseColor(settings.StaticLeft ?? settings.StaticColor);
+            var right = buttonsOnly ? System.Drawing.Color.Black : ParseColor(settings.StaticRight ?? settings.StaticColor);
+            var buttons = buttonsMode ? ParseColor(settings.ButtonsColor ?? settings.StaticColor) : right;
+            var colors = new float[27];
+            for (int i = 0; i < 9; i++)
             {
-                var l = System.Drawing.ColorTranslator.FromHtml(left);
-                var r = System.Drawing.ColorTranslator.FromHtml(right);
-                for (int i = 0; i < 9; i++)
-                {
-                    var c = i is >= 4 and <= 7 ? l : r;
-                    t[i * 3] = c.R; t[i * 3 + 1] = c.G; t[i * 3 + 2] = c.B;
-                }
+                var color = i < 4 ? right : i < 8 ? left : buttons;
+                colors[i * 3] = color.R;
+                colors[i * 3 + 1] = color.G;
+                colors[i * 3 + 2] = color.B;
             }
-            catch { }
-            return t;
+            return colors;
         }
 
-        /// <summary>LED 8 = ABXY, the stick rings stay dark.</summary>
-        static float[] ButtonsTargets(string color)
+        private static System.Drawing.Color ParseColor(string color)
         {
-            var t = new float[27];
-            try
-            {
-                var c = System.Drawing.ColorTranslator.FromHtml(color);
-                t[24] = c.R; t[25] = c.G; t[26] = c.B;
-            }
-            catch { }
-            return t;
+            try { return System.Drawing.ColorTranslator.FromHtml(color); }
+            catch (Exception ex) when (ex is ArgumentException or FormatException) { return System.Drawing.Color.Black; }
         }
 
         public void Dispose()

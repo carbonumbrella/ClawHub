@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
@@ -10,6 +10,7 @@ using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Win32;
 
 namespace ClawHub
 {
@@ -32,6 +33,12 @@ namespace ClawHub
         public int RtcWake { get; set; } // 0 = Off, 1 = On, 2 = Important
         public int HybridSleep { get; set; } // 0 = Off, 1 = On
 
+        // Missing battery values in older configuration files inherit the shared setting.
+        public int? BatteryButtonAction { get; set; }
+        public int? BatteryConnectivity { get; set; }
+        public int? BatteryRtcWake { get; set; }
+        public int? BatteryHybridSleep { get; set; }
+
         public SleepSettings Clone() => (SleepSettings)MemberwiseClone();
 
         public bool Matches(SleepSettings other) =>
@@ -39,9 +46,13 @@ namespace ClawHub
             DcSleepSec == other.DcSleepSec &&
             AcHibSec == other.AcHibSec &&
             DcHibSec == other.DcHibSec &&
+            (BatteryButtonAction ?? ButtonAction) == (other.BatteryButtonAction ?? other.ButtonAction) &&
             ButtonAction == other.ButtonAction &&
+            (BatteryConnectivity ?? Connectivity) == (other.BatteryConnectivity ?? other.Connectivity) &&
             Connectivity == other.Connectivity &&
+            (BatteryRtcWake ?? RtcWake) == (other.BatteryRtcWake ?? other.RtcWake) &&
             RtcWake == other.RtcWake &&
+            (BatteryHybridSleep ?? HybridSleep) == (other.BatteryHybridSleep ?? other.HybridSleep) &&
             HybridSleep == other.HybridSleep;
     }
 
@@ -82,6 +93,7 @@ namespace ClawHub
     {
         public bool Available { get; set; }
         public DateTime Timestamp { get; set; }
+        public bool WakeHistoryReadable { get; set; } = true;
         public double SleepSec { get; set; }
         public double HwDripsSec { get; set; }
         public double ActiveSec { get; set; }
@@ -96,6 +108,10 @@ namespace ClawHub
         public bool Ok { get; set; }
         public string? Error { get; set; }
         public bool IsAcOnline { get; set; }
+        public bool SupportsHybridSleep { get; set; }
+        public bool SupportsStandbyNetwork { get; set; }
+        public int? AcConnectivityPolicy { get; set; }
+        public int? DcConnectivityPolicy { get; set; }
         public int BatteryPercent { get; set; }
         public SleepSettings Live { get; set; } = new SleepSettings();
         public SleepProfile DetectedProfile { get; set; } = SleepProfile.Custom;
@@ -137,6 +153,32 @@ namespace ClawHub
         [DllImport("kernel32.dll")]
         static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
+        // Native SYSTEM_POWER_CAPABILITIES on Windows 11, including its trailing wake states.
+        [StructLayout(LayoutKind.Explicit, Size = 76)]
+        private struct PowerCapabilities
+        {
+            [FieldOffset(5)] public byte SystemS3;
+            [FieldOffset(17)] public byte FastSystemS4;
+            [FieldOffset(20)] public byte AoAc;
+            [FieldOffset(23)] public byte AoAcConnectivitySupported;
+        }
+
+        [DllImport("powrprof.dll")]
+        private static extern int CallNtPowerInformation(int level, IntPtr input, uint inputSize,
+            out PowerCapabilities output, uint outputSize);
+
+        private static (bool Hybrid, bool Network, int? AcPolicy, int? DcPolicy) QueryPowerSupport()
+        {
+            const int systemPowerCapabilities = 4;
+            bool available = CallNtPowerInformation(systemPowerCapabilities, IntPtr.Zero, 0,
+                out var capabilities, (uint)Marshal.SizeOf<PowerCapabilities>()) == 0;
+            using var policy = Registry.LocalMachine.OpenSubKey(
+                $@"SOFTWARE\Policies\Microsoft\Power\PowerSettings\{GuidConnectivity}");
+            return (available && capabilities.SystemS3 != 0 && capabilities.FastSystemS4 != 0,
+                available && capabilities.AoAc != 0 && capabilities.AoAcConnectivitySupported != 0, policy?.GetValue("ACSettingIndex") as int?,
+                policy?.GetValue("DCSettingIndex") as int?);
+        }
+
         public static SleepSettings Preset(SleepProfile profile) => profile switch
         {
             SleepProfile.Portable => new SleepSettings
@@ -174,12 +216,14 @@ namespace ClawHub
         {
             lock (_cfgLock)
             {
-                if (!File.Exists(ConfigPath)) return new AppConfig();
+                string path = File.Exists(ConfigPath) ? ConfigPath :
+                    Path.Combine(HubSettings.Dir, "legacy-backup", "ClawSleep-roaming", "config.json");
+                if (!File.Exists(path)) return new AppConfig();
                 for (int attempt = 0; attempt < 3; attempt++)
                 {
                     try
                     {
-                        using var fs = new FileStream(ConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                         var ser = new DataContractJsonSerializer(typeof(AppConfig));
                         var cfg = ser.ReadObject(fs) as AppConfig;
                         if (cfg == null) return new AppConfig();
@@ -258,13 +302,17 @@ namespace ClawHub
                 var btnText = RunPowerCfg($"/qh SCHEME_CURRENT {SubButtons}");
 
                 var live = new SleepSettings();
+                (snap.SupportsHybridSleep, snap.SupportsStandbyNetwork,
+                    snap.AcConnectivityPolicy, snap.DcConnectivityPolicy) = QueryPowerSupport();
                 bool okAll =
                     TryReadAcDc(sleepText, GuidStandbyIdle, out int acS, out int dcS) &
                     TryReadAcDc(sleepText, GuidHibernateIdle, out int acH, out int dcH) &
-                    TryReadAcDc(sleepText, GuidRtcWake, out int acR, out _) &
-                    TryReadAcDc(sleepText, GuidHybridSleep, out int acHyb, out _) &
-                    TryReadAcDc(noneText, GuidConnectivity, out int acC, out int dcC) &
-                    TryReadAcDc(btnText, GuidPowerButton, out int acB, out _);
+                    TryReadAcDc(sleepText, GuidRtcWake, out int acR, out int dcR) &
+                    TryReadAcDc(btnText, GuidPowerButton, out int acB, out int dcB);
+                bool hasHybrid = TryReadAcDc(sleepText, GuidHybridSleep, out int acHyb, out int dcHyb);
+                bool hasNetwork = TryReadAcDc(noneText, GuidConnectivity, out int acC, out int dcC);
+                snap.SupportsHybridSleep &= hasHybrid;
+                snap.SupportsStandbyNetwork &= hasNetwork;
 
                 live.AcSleepSec = acS;
                 live.DcSleepSec = dcS;
@@ -272,8 +320,12 @@ namespace ClawHub
                 live.DcHibSec = dcH;
                 live.RtcWake = acR;
                 live.HybridSleep = acHyb;
-                live.Connectivity = acC == dcC ? acC : Math.Max(acC, dcC);
-                live.ButtonAction = acB == 2 ? 2 : 1;
+                live.Connectivity = acC;
+                live.ButtonAction = acB;
+                live.BatteryConnectivity = dcC;
+                live.BatteryRtcWake = dcR;
+                live.BatteryHybridSleep = dcHyb;
+                live.BatteryButtonAction = dcB;
 
                 snap.Live = live;
                 snap.DetectedProfile = DetectProfile(live);
@@ -339,37 +391,50 @@ namespace ClawHub
                     !TryReadAcDc(videoText, GuidVideoIdle, out int prevAcVideo, out int prevDcVideo) ||
                     !TryReadAcDc(sleepText, GuidHibernateIdle, out int prevAcHib, out int prevDcHib) ||
                     !TryReadAcDc(btnText, GuidPowerButton, out int prevAcBtn, out int prevDcBtn) ||
-                    !TryReadAcDc(noneText, GuidConnectivity, out int prevAcConn, out int prevDcConn) ||
-                    !TryReadAcDc(sleepText, GuidRtcWake, out int prevAcRtc, out int prevDcRtc) ||
-                    !TryReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb))
+                    !TryReadAcDc(sleepText, GuidRtcWake, out int prevAcRtc, out int prevDcRtc))
                 {
                     return (false, "Failed to read current power scheme values before applying changes.");
                 }
 
-                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2) && !IsHibernateEnabled())
+                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2 || s.BatteryButtonAction == 2) && !IsHibernateEnabled())
                 {
                     var (hibOk, hibErr) = EnableHibernateElevated();
                     if (!hibOk) return (false, hibErr);
                 }
 
-                var steps = new (string ApplyArgs, string RollbackArgs)[]
+                var support = QueryPowerSupport();
+                bool hasHybrid = TryReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb);
+                bool hasNetwork = TryReadAcDc(noneText, GuidConnectivity, out int prevAcConn, out int prevDcConn);
+                var steps = new List<(string ApplyArgs, string RollbackArgs)>();
+                void AddStep(bool battery, string subgroup, string setting, int requested, int previous)
                 {
-                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.AcSleepSec}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {prevAcSleep}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {s.DcSleepSec}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidStandbyIdle} {prevDcSleep}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.AcSleepSec}", $"/setacvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {prevAcVideo}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {s.DcSleepSec}", $"/setdcvalueindex SCHEME_CURRENT {SubVideo} {GuidVideoIdle} {prevDcVideo}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.AcHibSec}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {prevAcHib}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {s.DcHibSec}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHibernateIdle} {prevDcHib}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}", $"/setacvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {prevAcBtn}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {s.ButtonAction}", $"/setdcvalueindex SCHEME_CURRENT {SubButtons} {GuidPowerButton} {prevDcBtn}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}", $"/setacvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {prevAcConn}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {s.Connectivity}", $"/setdcvalueindex SCHEME_CURRENT {SubNone} {GuidConnectivity} {prevDcConn}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {prevAcRtc}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {s.RtcWake}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidRtcWake} {prevDcRtc}"),
-                    ($"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}", $"/setacvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {prevAcHyb}"),
-                    ($"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {s.HybridSleep}", $"/setdcvalueindex SCHEME_CURRENT {SubSleep} {GuidHybridSleep} {prevDcHyb}"),
-                    ("/setactive SCHEME_CURRENT", "/setactive SCHEME_CURRENT")
-                };
+                    if (requested == previous) return;
+                    string source = battery ? "/setdcvalueindex" : "/setacvalueindex";
+                    string command = $"{source} SCHEME_CURRENT {subgroup} {setting}";
+                    steps.Add(($"{command} {requested}", $"{command} {previous}"));
+                }
+
+                AddStep(false, SubSleep, GuidStandbyIdle, s.AcSleepSec, prevAcSleep);
+                AddStep(true, SubSleep, GuidStandbyIdle, s.DcSleepSec, prevDcSleep);
+                if (s.AcSleepSec != prevAcSleep) AddStep(false, SubVideo, GuidVideoIdle, s.AcSleepSec, prevAcVideo);
+                if (s.DcSleepSec != prevDcSleep) AddStep(true, SubVideo, GuidVideoIdle, s.DcSleepSec, prevDcVideo);
+                AddStep(false, SubSleep, GuidHibernateIdle, s.AcHibSec, prevAcHib);
+                AddStep(true, SubSleep, GuidHibernateIdle, s.DcHibSec, prevDcHib);
+                AddStep(false, SubButtons, GuidPowerButton, s.ButtonAction, prevAcBtn);
+                AddStep(true, SubButtons, GuidPowerButton, s.BatteryButtonAction ?? s.ButtonAction, prevDcBtn);
+                if (support.Network && hasNetwork && support.AcPolicy == null)
+                    AddStep(false, SubNone, GuidConnectivity, s.Connectivity, prevAcConn);
+                if (support.Network && hasNetwork && support.DcPolicy == null)
+                    AddStep(true, SubNone, GuidConnectivity, s.BatteryConnectivity ?? s.Connectivity, prevDcConn);
+                AddStep(false, SubSleep, GuidRtcWake, s.RtcWake, prevAcRtc);
+                AddStep(true, SubSleep, GuidRtcWake, s.BatteryRtcWake ?? s.RtcWake, prevDcRtc);
+                if (support.Hybrid && hasHybrid)
+                {
+                    AddStep(false, SubSleep, GuidHybridSleep, s.HybridSleep, prevAcHyb);
+                    AddStep(true, SubSleep, GuidHybridSleep, s.BatteryHybridSleep ?? s.HybridSleep, prevDcHyb);
+                }
+                if (steps.Count == 0) return (true, null);
+                steps.Add(("/setactive SCHEME_CURRENT", "/setactive SCHEME_CURRENT"));
 
                 var applied = new List<string>();
                 string RollbackApplied()
@@ -716,7 +781,7 @@ namespace ClawHub
 
                 DateTime cutoff = DateTime.Now.AddHours(-24);
                 using var wakeReader = new EventLogReader(wakeQuery);
-                for (int i = 0; i < 40; i++)
+                while (true)
                 {
                     using var ev = wakeReader.ReadEvent();
                     if (ev == null) break;
@@ -752,7 +817,7 @@ namespace ClawHub
                     }
                 }
             }
-            catch { }
+            catch { res.WakeHistoryReadable = false; }
 
             try
             {
@@ -766,24 +831,30 @@ namespace ClawHub
 
                 DateTime cutoff = DateTime.Now.AddHours(-24);
                 using var reader = new EventLogReader(query);
-                for (int i = 0; i < 40; i++)
+                while (true)
                 {
                     using var ev = reader.ReadEvent();
                     if (ev == null) break;
                     var map = ParseEventData(ev.ToXml());
-                    if (!map.TryGetValue("SleepEntered", out var entered) ||
-                        !string.Equals(entered, "true", StringComparison.OrdinalIgnoreCase))
-                        continue;
+
+                    DateTime ts = ev.TimeCreated ?? DateTime.Now;
+                    if (res.Available && ts < cutoff) break;
+                    if (!TryGetSleepDuration(map, out double sleepUs)) continue;
 
                     int.TryParse(map.TryGetValue("Reason", out var rs) ? rs : "0", out int reason);
-                    DateTime ts = ev.TimeCreated ?? DateTime.Now;
                     if (!res.Available)
                     {
-                        double.TryParse(map.TryGetValue("SleepDurationInUs", out var sd) ? sd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double sleepUs);
-                        double.TryParse(map.TryGetValue("HwDripsResidencyInUs", out var hd) ? hd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double hwUs);
-                        double.TryParse(map.TryGetValue("ActiveResidencyInUs", out var act) ? act : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double activeUs);
-                        double.TryParse(map.TryGetValue("FirstDripsEntryInUs", out var fd) ? fd : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out double firstUs);
-                        int.TryParse(map.TryGetValue("DripsTransitions", out var dt) ? dt : "0", out int transitions);
+                        string? hwDrips = map.TryGetValue("SleepHwDripsResidencyInUs", out var shd) ? shd
+                            : (map.TryGetValue("HwDripsResidencyInUs", out var hd) ? hd : null);
+                        string active = map.TryGetValue("ActiveResidencyInUs", out var act) ? act : "0";
+                        string firstDrips = map.TryGetValue("FirstDripsEntryInUs", out var fd) ? fd : "0";
+                        string transitions = map.TryGetValue("DripsTransitions", out var dt) ? dt : "0";
+
+                        if (!double.TryParse(hwDrips, NumberStyles.None, CultureInfo.InvariantCulture, out double hwUs))
+                            hwUs = double.NaN;
+                        double.TryParse(active, NumberStyles.Any, CultureInfo.InvariantCulture, out double activeUs);
+                        double.TryParse(firstDrips, NumberStyles.Any, CultureInfo.InvariantCulture, out double firstUs);
+                        int.TryParse(transitions, out int trans);
                         bool disc = map.TryGetValue("DisconnectedStandby", out var ds) && string.Equals(ds, "true", StringComparison.OrdinalIgnoreCase);
 
                         res.Available = true;
@@ -792,7 +863,7 @@ namespace ClawHub
                         res.HwDripsSec = hwUs / 1_000_000.0;
                         res.ActiveSec = activeUs / 1_000_000.0;
                         res.FirstDripsSec = firstUs / 1_000_000.0;
-                        res.DripsTransitions = transitions;
+                        res.DripsTransitions = trans;
                         res.Disconnected = disc;
                     }
 
@@ -808,10 +879,21 @@ namespace ClawHub
                     }
                 }
             }
-            catch { }
+            catch { res.WakeHistoryReadable = false; }
 
             res.UnwantedWakes24h.Sort((a, b) => b.Timestamp.CompareTo(a.Timestamp));
             return res;
+        }
+
+        private static bool TryGetSleepDuration(Dictionary<string, string> data, out double durationUs)
+        {
+            durationUs = 0;
+            if (data.TryGetValue("SleepEntered", out string? entered) &&
+                !string.Equals(entered, "true", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!data.TryGetValue("SleepDurationInUs", out string? duration))
+                data.TryGetValue("DurationInUs", out duration);
+            return double.TryParse(duration, NumberStyles.None, CultureInfo.InvariantCulture, out durationUs) &&
+                double.IsFinite(durationUs) && durationUs > 0;
         }
 
         static Dictionary<string, string> ParseEventData(string xml)
@@ -844,13 +926,13 @@ namespace ClawHub
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.AcHibSec}");
             sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHibernateIdle} {s.DcHibSec}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.ButtonAction}");
-            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.ButtonAction}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subButtons {GuidPowerButton} {s.BatteryButtonAction ?? s.ButtonAction}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subNone {GuidConnectivity} {s.Connectivity}");
-            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subNone {GuidConnectivity} {s.Connectivity}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subNone {GuidConnectivity} {s.BatteryConnectivity ?? s.Connectivity}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidRtcWake} {s.RtcWake}");
-            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidRtcWake} {s.RtcWake}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidRtcWake} {s.BatteryRtcWake ?? s.RtcWake}");
             sb.AppendLine($"powercfg /setacvalueindex SCHEME_CURRENT $subSleep {GuidHybridSleep} {s.HybridSleep}");
-            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHybridSleep} {s.HybridSleep}");
+            sb.AppendLine($"powercfg /setdcvalueindex SCHEME_CURRENT $subSleep {GuidHybridSleep} {s.BatteryHybridSleep ?? s.HybridSleep}");
             sb.AppendLine("powercfg /setactive SCHEME_CURRENT");
 
             if (wakeItems != null)

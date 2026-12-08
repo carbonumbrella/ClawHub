@@ -16,7 +16,7 @@ namespace ClawHub
         private static readonly object _ioLock = new();
 
         public string Language { get; set; } = "auto";
-        public ThemePreference ThemeMode { get; set; } = ThemePreference.Auto;
+        public ThemePreference ThemeMode { get; set; } = ThemePreference.Light;
         public bool MinimizeToTray { get; set; } = true;
         public bool Autostart { get; set; } = false;
 
@@ -70,6 +70,119 @@ namespace ClawHub
                 }
                 return Normalize(new HubSettings());
             }
+        }
+
+        internal static HubSettings LoadForStartup()
+        {
+            lock (_ioLock)
+            {
+                if (File.Exists(FilePath)) return Load();
+                var migrated = ImportLegacy(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                if (migrated == null) return new HubSettings();
+                try { migrated.Save(); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                return migrated;
+            }
+        }
+
+        internal static HubSettings? ImportLegacy(string roaming, string local)
+        {
+            var result = new HubSettings();
+            bool imported = false;
+            string backup = Path.Combine(roaming, "ClawHub", "legacy-backup");
+            var legacyJson = new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true };
+
+            T? ReadLegacy<T>(params string[] paths) where T : class
+            {
+                foreach (string path in paths)
+                {
+                    try
+                    {
+                        if (File.Exists(path) && JsonSerializer.Deserialize<T>(File.ReadAllText(path), legacyJson) is T settings)
+                            return settings;
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    catch (JsonException) { }
+                }
+                return null;
+            }
+
+            var vrr = ReadLegacy<ArcSyncConfig>(Path.Combine(roaming, "ArcSyncSwitch", "config.json"),
+                Path.Combine(backup, "ArcSyncSwitch-roaming", "config.json"), Path.Combine(backup, "ArcSyncSwitch", "config.json"));
+            if (vrr != null)
+            {
+                result.VrrExpectedMode = vrr.Mode switch { VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full" };
+                result.VrrExpectedLfc = vrr.LfcEnabled;
+                result.Language = vrr.Language;
+                imported = true;
+            }
+
+            var lighting = ReadLegacy<LegacyAmbilight>(Path.Combine(roaming, "ClawAmbilight", "settings.json"),
+                Path.Combine(backup, "ClawAmbilight-roaming", "settings.json"), Path.Combine(backup, "ClawAmbilight", "settings.json"));
+            if (lighting != null)
+            {
+                lighting.StaticLeft ??= lighting.StaticColor;
+                lighting.StaticRight ??= lighting.StaticColor;
+                lighting.ButtonsColor ??= lighting.StaticRight;
+                result.Ambilight = lighting;
+                if (Lang.Normalize(result.Language) == "auto") result.Language = lighting.Language;
+                imported = true;
+            }
+
+            foreach (string directory in new[]
+            {
+                Path.Combine(local, "Programs", "kbdhaptic"), Path.Combine(local, "kbdhaptic"),
+                Path.Combine(backup, "kbdhaptic-programs"), Path.Combine(backup, "kbdhaptic-local")
+            })
+            {
+                string ini = Path.Combine(directory, "kbdhaptic.ini");
+                try
+                {
+                    if (!File.Exists(ini)) continue;
+                    bool recognized = false;
+                    foreach (string line in File.ReadAllLines(ini))
+                    {
+                        string[] pair = line.Split(';', 2)[0].Split('=', 2, StringSplitOptions.TrimEntries);
+                        if (pair.Length != 2) continue;
+                        bool enabled = pair[1].ToLowerInvariant() is "true" or "1" or "yes" or "on";
+                        switch (pair[0].ToLowerInvariant())
+                        {
+                            case "enabled": result.HapticsEnabled = enabled; break;
+                            case "gamepadbuttonsinexplorer":
+                            case "gamepadenterinexplorer": result.ExplorerNavEnabled = enabled; break;
+                            case "autorotate": result.AutoRotateEnabled = enabled; break;
+                            case "clickintensity" when int.TryParse(pair[1], out int intensity):
+                                result.HapticStrength = intensity < 28 ? 0 : intensity < 48 ? 1 : 2;
+                                break;
+                            case "language":
+                                if (Lang.Normalize(result.Language) == "auto") result.Language = pair[1];
+                                break;
+                            default: continue;
+                        }
+                        recognized = true;
+                    }
+                    if (recognized) { imported = true; break; }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
+            return imported ? Normalize(result) : null;
+        }
+
+        private sealed class LegacyAmbilight : AmbilightSettings
+        {
+            public LegacyAmbilight()
+            {
+                Enabled = true;
+                StaticLeft = StaticRight = ButtonsColor = null;
+            }
+
+            public string Language { get; set; } = "auto";
         }
 
         public void Save()

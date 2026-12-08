@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -11,6 +12,26 @@ using Windows.Devices.Sensors;
 
 namespace ClawHub
 {
+    static class InputLog
+    {
+        static readonly object Gate = new();
+        public static void Write(string msg)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClawHub");
+                    Directory.CreateDirectory(dir);
+                    string path = Path.Combine(dir, "input.log");
+                    if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024) File.Delete(path);
+                    File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss.fff}  {msg}\n");
+                }
+            }
+            catch { }
+        }
+    }
+
     public sealed class InputEngine : IDisposable
     {
         private const int WH_KEYBOARD_LL = 13;
@@ -101,6 +122,7 @@ namespace ClawHub
         private volatile bool _autoRotate;
         private volatile int _strength = 1; // 0=soft(20), 1=medium(35), 2=strong(60)
         private long _motorDeadline;
+        private uint? _motorController;
         private long _visTick = -100000;
         private bool _visCached;
         private IFrameworkInputPane? _fip;
@@ -114,8 +136,8 @@ namespace ClawHub
         public InputEngine(HubSettings s)
         {
             UpdateSettings(s);
+            InputLog.Write($"InputEngine ctor: haptics={_haptics}, strength={_strength}");
             try { timeBeginPeriod(1); } catch { }
-            SetMotors(0, 0);
 
             _motorThread = new Thread(MotorLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
             _workThread = new Thread(WorkLoop) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
@@ -140,27 +162,45 @@ namespace ClawHub
             _autoRotate = s.AutoRotateEnabled;
         }
 
-        public void Pulse()
+        public bool Pulse()
         {
-            if (!_run) return;
-            int pct = _strength switch { 0 => 20, 2 => 60, _ => 35 };
-            ushort speed = (ushort)(pct * 65535 / 100);
             lock (_motorLock)
             {
-                if (!_run) return;
-                SetMotors(speed, speed);
-                _motorDeadline = _clock.ElapsedMilliseconds + 12;
+                if (!_run || !_haptics) return false;
+                int pct = _strength switch { 0 => 20, 2 => 60, _ => 35 };
+                ushort speed = (ushort)(pct * 65535 / 100);
+                if (_motorController is uint active && SetMotors(active, speed, speed))
+                {
+                    _motorDeadline = _clock.ElapsedMilliseconds + 25;
+                    _pulseSignal.Set();
+                    return true;
+                }
+
+                _motorController = null;
+                _motorDeadline = 0;
+                for (uint index = 0; index < 4; index++)
+                {
+                    if (XInputGetState(index, out _) != 0 || !SetMotors(index, speed, speed)) continue;
+                    _motorController = index;
+                    _motorDeadline = _clock.ElapsedMilliseconds + 25;
+                    _pulseSignal.Set();
+                    return true;
+                }
+                return false;
             }
-            _pulseSignal.Set();
         }
 
-        private void SetMotors(ushort left, ushort right)
+        private static bool SetMotors(uint index, ushort left, ushort right)
         {
-            lock (_motorLock)
-            {
-                var v = new XINPUT_VIBRATION { wLeftMotorSpeed = left, wRightMotorSpeed = right };
-                try { XInputSetState(0, ref v); } catch { }
-            }
+            var vibration = new XINPUT_VIBRATION { wLeftMotorSpeed = left, wRightMotorSpeed = right };
+            return XInputSetState(index, ref vibration) == 0;
+        }
+
+        private void StopMotors()
+        {
+            if (_motorController is uint index) SetMotors(index, 0, 0);
+            _motorController = null;
+            _motorDeadline = 0;
         }
 
         private void HookLoop()
@@ -193,7 +233,11 @@ namespace ClawHub
         {
             if (_proc == null) return;
             IntPtr next = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
-            if (next == IntPtr.Zero) return;
+            if (next == IntPtr.Zero)
+            {
+                InputLog.Write($"SetWindowsHookEx: {Marshal.GetLastWin32Error()}");
+                return;
+            }
             if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
             _hook = next;
             _down.Clear();
@@ -214,7 +258,7 @@ namespace ClawHub
                     if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN)
                     {
                         bool injected = (k.flags & LLKHF_INJECTED) != 0;
-                        if (_haptics && _down.Add(k.vkCode) && injected)
+                        if (_haptics && injected && _down.Add(k.vkCode))
                             _work.TryAdd(_clock.ElapsedMilliseconds, 0);
                     }
                     else if (m == WM_KEYUP || m == WM_SYSKEYUP)
@@ -237,7 +281,7 @@ namespace ClawHub
                     if (_motorDeadline != 0)
                     {
                         long rem = _motorDeadline - _clock.ElapsedMilliseconds;
-                        if (rem <= 0) { SetMotors(0, 0); _motorDeadline = 0; }
+                        if (rem <= 0) StopMotors();
                         else delay = (int)rem;
                     }
                 }
@@ -268,8 +312,9 @@ namespace ClawHub
                     _visCached = !(r.left == 0 && r.top == 0 && r.right == 0 && r.bottom == 0);
                     _visTick = _clock.ElapsedMilliseconds;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    InputLog.Write($"Keyboard visibility: {ex.Message}");
                     _fip = null;
                     _visCached = false;
                     _visTick = _clock.ElapsedMilliseconds + 900;
@@ -477,7 +522,7 @@ namespace ClawHub
             try { _workThread.Join(200); } catch { }
             try { _motorThread.Join(200); } catch { }
             try { timeEndPeriod(1); } catch { }
-            SetMotors(0, 0);
+            lock (_motorLock) StopMotors();
         }
     }
 }

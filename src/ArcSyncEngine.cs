@@ -38,7 +38,8 @@ namespace ClawHub
         public bool HighFpsEnabled { get; set; }
         public string Error { get; set; } = "";
 
-        public bool LfcEnabled => LowFpsEnabled || HighFpsEnabled;
+        public bool LfcEnabled => LowFpsEnabled && HighFpsEnabled;
+        public bool MatchesLfc(bool enabled) => D3dOk && LowFpsEnabled == enabled && HighFpsEnabled == enabled;
         public VrrMode? DetectedMode => ProfileId switch
         {
             2 => VrrMode.Full,
@@ -124,50 +125,81 @@ namespace ClawHub
             return snap;
         }
 
-        public static (bool ok, string message, DriverSnapshot snapshot) Apply(VrrMode mode, bool lfcEnabled, int maxAttempts = 3, int retryDelayMs = 600)
+        private static readonly object ApplyLock = new();
+
+        public static (bool Ok, string Message) Apply(VrrMode mode, bool lfcEnabled, uint targetHz)
         {
-            string lastErr = "";
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            lock (ApplyLock)
             {
-                try
+                var before = Query();
+                uint previousHz = DisplayEngine.GetCurrentRefreshHz();
+                if (!before.ControlLibOk || before.DetectedMode == null ||
+                    (mode != VrrMode.Off && !before.D3dOk) || previousHz == 0)
+                    return (false, string.IsNullOrWhiteSpace(before.Error)
+                        ? "Cannot read the current VRR, LFC or refresh-rate settings." : before.Error);
+
+                string error = "";
+                for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    int ctlRes = SetControlLibProfile((int)mode);
-                    if (ctlRes != 0)
+                    try
                     {
-                        lastErr = $"ControlLib 0x{(uint)ctlRes:X8}";
-                        if (attempt < maxAttempts) { Thread.Sleep(retryDelayMs); continue; }
-                        return (false, lastErr, Query());
+                        SetProfile(mode);
+                        if (mode != VrrMode.Off) SetLfc(lfcEnabled, lfcEnabled);
+                        if (DisplayEngine.GetCurrentRefreshHz() != targetHz && !DisplayEngine.SetRefreshHz(targetHz))
+                            throw new InvalidOperationException($"Windows could not set {targetHz} Hz.");
+
+                        Thread.Sleep(250);
+                        var current = Query();
+                        if (current.ControlLibOk && current.DetectedMode == mode &&
+                            (mode == VrrMode.Off || current.MatchesLfc(lfcEnabled)) &&
+                            DisplayEngine.GetCurrentRefreshHz() == targetHz)
+                            return (true, "");
+                        error = string.IsNullOrWhiteSpace(current.Error) ?
+                            "Windows or the driver did not confirm the requested VRR, LFC and refresh rate." : current.Error;
                     }
-
-                    uint lowOp = lfcEnabled ? 3u : 4u;
-                    uint highOp = lfcEnabled ? 5u : 6u;
-                    var r1 = DirectVrrEscape.Invoke(lowOp);
-                    var r2 = DirectVrrEscape.Invoke(highOp);
-                    if (r1.NtStatus != 0 || r2.NtStatus != 0)
-                    {
-                        lastErr = $"D3DKMT 0x{r1.NtStatus:X8}/0x{r2.NtStatus:X8}";
-                        if (attempt < maxAttempts) { Thread.Sleep(retryDelayMs); continue; }
-                        return (false, lastErr, Query());
-                    }
-
-                    Thread.Sleep(250);
-                    var snap = Query();
-                    bool modeOk = snap.ControlLibOk && snap.DetectedMode == mode;
-                    bool lfcOk = mode == VrrMode.Off || !snap.D3dOk || snap.LfcEnabled == lfcEnabled;
-                    if (modeOk && lfcOk)
-                        return (true, snap.Error, snap);
-
-                    lastErr = snap.Error ?? "VRR mode or LFC did not take effect.";
-                    if (attempt < maxAttempts) { Thread.Sleep(retryDelayMs); continue; }
-                    return (false, lastErr, snap);
+                    catch (Exception ex) { error = ex.Message; }
+                    if (attempt < 2) Thread.Sleep(600);
                 }
-                catch (Exception ex)
+
+                var rollbackErrors = new List<string>();
+                void TryRestore(Action restore)
                 {
-                    lastErr = ex.Message;
-                    if (attempt < maxAttempts) Thread.Sleep(retryDelayMs);
+                    try { restore(); }
+                    catch (Exception ex) { rollbackErrors.Add(ex.Message); }
                 }
+
+                if (DisplayEngine.GetCurrentRefreshHz() != previousHz)
+                    TryRestore(() =>
+                    {
+                        if (!DisplayEngine.SetRefreshHz(previousHz))
+                            throw new InvalidOperationException($"Could not restore {previousHz} Hz.");
+                    });
+                TryRestore(() => SetProfile(before.DetectedMode.Value));
+                if (before.D3dOk && mode != VrrMode.Off)
+                    TryRestore(() => SetLfc(before.LowFpsEnabled, before.HighFpsEnabled));
+                var restored = Query();
+                if (!restored.ControlLibOk || restored.DetectedMode != before.DetectedMode ||
+                    (before.D3dOk && mode != VrrMode.Off && (!restored.D3dOk ||
+                        restored.LowFpsEnabled != before.LowFpsEnabled || restored.HighFpsEnabled != before.HighFpsEnabled)) ||
+                    DisplayEngine.GetCurrentRefreshHz() != previousHz)
+                    rollbackErrors.Add("The original settings could not be verified.");
+                if (rollbackErrors.Count != 0) error += " Rollback: " + string.Join(" ", rollbackErrors);
+                return (false, error);
             }
-            return (false, lastErr, Query());
+        }
+
+        private static void SetProfile(VrrMode mode)
+        {
+            int status = SetControlLibProfile((int)mode);
+            if (status != 0) throw new InvalidOperationException($"ControlLib 0x{(uint)status:X8}");
+        }
+
+        private static void SetLfc(bool low, bool high)
+        {
+            var first = DirectVrrEscape.Invoke(low ? 3u : 4u);
+            var second = DirectVrrEscape.Invoke(high ? 5u : 6u);
+            if (first.NtStatus != 0 || second.NtStatus != 0)
+                throw new InvalidOperationException($"D3DKMT 0x{first.NtStatus:X8}/0x{second.NtStatus:X8}");
         }
 
         // ---- ControlLib.dll P/Invoke ----

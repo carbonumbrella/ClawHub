@@ -11,9 +11,12 @@
   <SolidColorBrush x:Key="Danger" Color="#E5484D"/>
   <SolidColorBrush x:Key="Ok" Color="#34C759"/>
 
-  <Style x:Key="Frame" TargetType="Border">
+  <Style x:Key="WindowOutline" TargetType="Border">
     <Setter Property="Margin" Value="12"/>
     <Setter Property="CornerRadius" Value="20"/>
+  </Style>
+
+  <Style x:Key="Frame" TargetType="Border" BasedOn="{StaticResource WindowOutline}">
     <Setter Property="Background" Value="{DynamicResource Bg}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
     <Setter Property="BorderThickness" Value="1"/>
@@ -112,6 +115,34 @@
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="B" Property="Opacity" Value="0.7"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="ColorTrigger" TargetType="Button" BasedOn="{StaticResource Flat}">
+    <Setter Property="Height" Value="42"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Chrome" CornerRadius="10" Background="{TemplateBinding Background}"
+                  BorderBrush="{DynamicResource Border}" BorderThickness="1" Padding="8,0">
+            <ContentPresenter VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Chrome" Property="Opacity" Value="0.75"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Chrome" Property="Opacity" Value="0.4"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
