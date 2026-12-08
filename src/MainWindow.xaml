@@ -76,7 +76,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="ClawHub" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <TextBlock Text="v0.2.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TxtVersion" Text="v0.9.0" Foreground="{DynamicResource Sub}" FontSize="12" Margin="10,3,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnTheme" Content="{DynamicResource Str_ThemeBtn}" Style="{StaticResource Flat}" Click="BtnTheme_Click" Margin="0,0,6,0" Padding="10,5"/>

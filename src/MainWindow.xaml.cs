@@ -32,6 +32,8 @@ namespace ClawHub
         {
             _renderOnly = renderOnly;
             InitializeComponent();
+            var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+            if (ver != null) TxtVersion.Text = $"v{ver.ToString(3)}";
             BuildLedPreview();
             PickLeftCtrl.ColorChanged += hex => { if (_loading || _renderOnly) return; Cfg.Ambilight.StaticLeft = hex; ApplyAmbilightLive(save: false); };
             PickLeftCtrl.ColorCommitted += hex => { if (_loading || _renderOnly) return; Cfg.Ambilight.StaticLeft = hex; ApplyAmbilightLive(save: true); };

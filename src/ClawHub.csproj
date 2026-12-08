@@ -13,7 +13,7 @@
     <RootNamespace>ClawHub</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>0.2.0</Version>
+    <Version>0.9.0</Version>
     <AssemblyTitle>ClawHub</AssemblyTitle>
     <Description>Unified utility hub for MSI Claw handhelds on Windows 11</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
