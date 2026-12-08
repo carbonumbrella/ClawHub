@@ -5,3 +5,4 @@ publish/
 CREDENTIALS.md
 .env
 .venv/
+context_facts_*.md
