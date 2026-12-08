@@ -460,7 +460,7 @@ namespace ClawHub
         private void BtnWakeDisable_Click(object sender, RoutedEventArgs e)
         {
             if (_wakeItems.Count == 0) return;
-            var (ok, err, succeeded) = SleepEngine.DisableWakeSourcesElevated(_wakeItems);
+            var (ok, err, succeeded) = SleepEngine.DisableWakeSourcesElevated(_wakeItems, _sleepCfg);
             if (succeeded.Count > 0)
             {
                 foreach (var w in _wakeItems)
@@ -478,7 +478,7 @@ namespace ClawHub
         private void BtnWakeRestore_Click(object sender, RoutedEventArgs e)
         {
             if (_sleepCfg.DisabledWakeSources.Count == 0) return;
-            var (ok, err, succeeded) = SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources);
+            var (ok, err, succeeded) = SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources, _sleepCfg);
             if (succeeded.Count > 0)
             {
                 _sleepCfg.DisabledWakeSources.RemoveAll(d => succeeded.Contains(d.Id));

@@ -45,12 +45,22 @@ namespace ClawHub
             HybridSleep == other.HybridSleep;
     }
 
+    public sealed class PendingWakeOp
+    {
+        public bool Enable { get; set; }
+        public string ResultPath { get; set; } = "";
+        public string ScriptPath { get; set; } = "";
+        public DateTime CreatedUtc { get; set; }
+        public List<WakeSourceItem> Items { get; set; } = new List<WakeSourceItem>();
+    }
+
     public sealed class AppConfig
     {
         public string Language { get; set; } = "auto";
         public SleepSettings Settings { get; set; } = SleepEngine.Preset(SleepProfile.Portable);
         public List<string> IgnoredWakeSources { get; set; } = new List<string>();
         public List<WakeSourceItem> DisabledWakeSources { get; set; } = new List<WakeSourceItem>();
+        public List<PendingWakeOp> PendingWakeOps { get; set; } = new List<PendingWakeOp>();
     }
 
     public sealed class WakeSourceItem
@@ -170,6 +180,9 @@ namespace ClawHub
                 cfg.Language = Lang.Normalize(cfg.Language);
                 cfg.Settings ??= Preset(SleepProfile.Portable);
                 cfg.IgnoredWakeSources ??= new List<string>();
+                cfg.DisabledWakeSources ??= new List<WakeSourceItem>();
+                cfg.PendingWakeOps ??= new List<PendingWakeOp>();
+                ReconcilePendingWakeOps(cfg);
                 return cfg;
             }
             catch
@@ -289,12 +302,6 @@ namespace ClawHub
         {
             try
             {
-                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2) && !IsHibernateEnabled())
-                {
-                    var (hibOk, hibErr) = EnableHibernateElevated();
-                    if (!hibOk) return (false, hibErr);
-                }
-
                 string sleepText = RunPowerCfg($"/qh SCHEME_CURRENT {SubSleep}");
                 string videoText = RunPowerCfg($"/qh SCHEME_CURRENT {SubVideo}");
                 string noneText = RunPowerCfg($"/qh SCHEME_CURRENT {SubNone}");
@@ -309,6 +316,12 @@ namespace ClawHub
                     !TryReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb))
                 {
                     return (false, "Failed to read current power scheme values before applying changes.");
+                }
+
+                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2) && !IsHibernateEnabled())
+                {
+                    var (hibOk, hibErr) = EnableHibernateElevated();
+                    if (!hibOk) return (false, hibErr);
                 }
 
                 var steps = new (string ApplyArgs, string RollbackArgs)[]
@@ -376,6 +389,7 @@ namespace ClawHub
 
         public static List<WakeSourceItem> QueryWakeSources(AppConfig cfg)
         {
+            ReconcilePendingWakeOps(cfg);
             var list = new List<WakeSourceItem>();
             var ignored = new HashSet<string>(cfg.IgnoredWakeSources, StringComparer.OrdinalIgnoreCase);
 
@@ -455,13 +469,80 @@ namespace ClawHub
             catch { }
         }
 
-        public static (bool Ok, string? Error, HashSet<string> SucceededIds) DisableWakeSourcesElevated(IEnumerable<WakeSourceItem> items) =>
-            SetWakeSourcesElevated(items, false);
+        public static (bool Ok, string? Error, HashSet<string> SucceededIds) DisableWakeSourcesElevated(IEnumerable<WakeSourceItem> items, AppConfig? cfg = null) =>
+            SetWakeSourcesElevated(items, false, cfg);
 
-        public static (bool Ok, string? Error, HashSet<string> SucceededIds) RestoreWakeSourcesElevated(IEnumerable<WakeSourceItem> items) =>
-            SetWakeSourcesElevated(items, true);
+        public static (bool Ok, string? Error, HashSet<string> SucceededIds) RestoreWakeSourcesElevated(IEnumerable<WakeSourceItem> items, AppConfig? cfg = null) =>
+            SetWakeSourcesElevated(items, true, cfg);
 
-        private static (bool Ok, string? Error, HashSet<string> SucceededIds) SetWakeSourcesElevated(IEnumerable<WakeSourceItem> items, bool enable)
+        private static (HashSet<string> Succeeded, bool Done) ReadWakeResultFile(string resFile)
+        {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool done = false;
+            try
+            {
+                if (!File.Exists(resFile)) return (ids, false);
+                using var fs = new FileStream(resFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                string? line;
+                while ((line = sr.ReadLine()) != null)
+                {
+                    string t = line.Trim();
+                    if (t == "DONE") done = true;
+                    else if (t.StartsWith("OK:", StringComparison.Ordinal))
+                    {
+                        string id = t.Substring(3);
+                        if (!string.IsNullOrEmpty(id)) ids.Add(id);
+                    }
+                }
+            }
+            catch { }
+            return (ids, done);
+        }
+
+        public static void ReconcilePendingWakeOps(AppConfig cfg)
+        {
+            cfg.PendingWakeOps ??= new List<PendingWakeOp>();
+            if (cfg.PendingWakeOps.Count == 0) return;
+
+            bool changed = false;
+            for (int i = cfg.PendingWakeOps.Count - 1; i >= 0; i--)
+            {
+                var op = cfg.PendingWakeOps[i];
+                var (ids, done) = ReadWakeResultFile(op.ResultPath);
+                if (ids.Count > 0)
+                {
+                    if (!op.Enable)
+                    {
+                        foreach (var w in op.Items)
+                        {
+                            if (ids.Contains(w.Id) && !cfg.DisabledWakeSources.Any(d => d.Id == w.Id))
+                            {
+                                cfg.DisabledWakeSources.Add(new WakeSourceItem { Kind = w.Kind, Id = w.Id, DisplayName = w.DisplayName });
+                                changed = true;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        int removed = cfg.DisabledWakeSources.RemoveAll(d => ids.Contains(d.Id));
+                        if (removed > 0) changed = true;
+                    }
+                }
+
+                bool expired = (DateTime.UtcNow - op.CreatedUtc).TotalMinutes > 10;
+                if (done || expired)
+                {
+                    try { File.Delete(op.ResultPath); } catch { }
+                    try { File.Delete(op.ScriptPath); } catch { }
+                    cfg.PendingWakeOps.RemoveAt(i);
+                    changed = true;
+                }
+            }
+            if (changed) SaveConfig(cfg);
+        }
+
+        private static (bool Ok, string? Error, HashSet<string> SucceededIds) SetWakeSourcesElevated(IEnumerable<WakeSourceItem> items, bool enable, AppConfig? cfg)
         {
             var targets = items.ToList();
             var succeeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -483,7 +564,7 @@ namespace ClawHub
                 {
                     sb.AppendLine($"    & powercfg.exe {verb} '{esc}'");
                     sb.AppendLine($"    if ($LASTEXITCODE -ne 0) {{ throw \"powercfg {verb} failed for '{esc}' ($LASTEXITCODE)\" }}");
-                    sb.AppendLine($"    Add-Content -LiteralPath $resFile -Value '{escId}' -Encoding UTF8");
+                    sb.AppendLine($"    Add-Content -LiteralPath $resFile -Value 'OK:{escId}' -Encoding UTF8");
                 }
                 else if (item.Kind == "task")
                 {
@@ -495,14 +576,17 @@ namespace ClawHub
                     sb.AppendLine($"    $t = Get-ScheduledTask -TaskPath '{ep}' -TaskName '{en}' -ErrorAction Stop");
                     sb.AppendLine($"    $t.Settings.WakeToRun = {wakeVal}");
                     sb.AppendLine("    Set-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null");
-                    sb.AppendLine($"    Add-Content -LiteralPath $resFile -Value '{escId}' -Encoding UTF8");
+                    sb.AppendLine($"    Add-Content -LiteralPath $resFile -Value 'OK:{escId}' -Encoding UTF8");
                 }
                 sb.AppendLine("} catch { $failed = $true }");
             }
+            sb.AppendLine("Add-Content -LiteralPath $resFile -Value 'DONE' -Encoding UTF8");
             sb.AppendLine("if ($failed) { exit 1 }");
 
             string tempPs1 = Path.Combine(Path.GetTempPath(), $"ClawSleep-Wake-{Guid.NewGuid():N}.ps1");
+            bool started = false;
             bool exited = false;
+            bool done = false;
             try
             {
                 File.WriteAllText(tempPs1, sb.ToString(), new UTF8Encoding(true));
@@ -514,18 +598,31 @@ namespace ClawHub
                 };
                 using var p = Process.Start(psi);
                 if (p == null) return (false, "Failed to start elevated PowerShell", succeeded);
+                started = true;
                 exited = p.WaitForExit(30000);
-                if (!exited)
-                    return (false, "Elevated wake-source operation timed out (still running).", succeeded);
 
-                if (File.Exists(resFile))
+                var res = ReadWakeResultFile(resFile);
+                done = res.Done;
+                foreach (var id in res.Succeeded) succeeded.Add(id);
+
+                if (!exited && !done)
                 {
-                    foreach (var line in File.ReadAllLines(resFile, Encoding.UTF8))
+                    if (cfg != null)
                     {
-                        var trimmed = line.Trim();
-                        if (!string.IsNullOrEmpty(trimmed)) succeeded.Add(trimmed);
+                        cfg.PendingWakeOps ??= new List<PendingWakeOp>();
+                        cfg.PendingWakeOps.Add(new PendingWakeOp
+                        {
+                            Enable = enable,
+                            ResultPath = resFile,
+                            ScriptPath = tempPs1,
+                            CreatedUtc = DateTime.UtcNow,
+                            Items = targets.Select(t => new WakeSourceItem { Kind = t.Kind, Id = t.Id, DisplayName = t.DisplayName }).ToList()
+                        });
+                        SaveConfig(cfg);
                     }
+                    return (false, "Elevated wake-source operation timed out (still running).", succeeded);
                 }
+
                 return p.ExitCode == 0
                     ? (true, null, succeeded)
                     : (false, $"Elevated script exited {p.ExitCode}", succeeded);
@@ -536,7 +633,7 @@ namespace ClawHub
             }
             finally
             {
-                if (exited || !File.Exists(resFile))
+                if (!started || exited || done)
                 {
                     try { File.Delete(tempPs1); } catch { }
                     try { File.Delete(resFile); } catch { }
