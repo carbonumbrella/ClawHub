@@ -235,13 +235,14 @@ begin
     Result := Raw;
 end;
 
-procedure BackupLegacyLocalConfigs(const AppDir, AppName: string);
+function BackupLegacyLocalConfigs(const AppDir, SubName: string): Boolean;
 var
   BackupDir: string;
   R: TFindRec;
 begin
+  Result := True;
   if not DirExists(AppDir) then Exit;
-  BackupDir := ExpandConstant('{userappdata}\ClawHub\legacy-backup\' + AppName);
+  BackupDir := ExpandConstant('{userappdata}\ClawHub\legacy-backup\' + SubName);
   if FindFirst(AppDir + '\*', R) then
   begin
     try
@@ -252,8 +253,16 @@ begin
              (CompareText(ExtractFileExt(R.Name), '.json') = 0) or
              (CompareText(ExtractFileExt(R.Name), '.cfg') = 0) then
           begin
-            ForceDirectories(BackupDir);
-            CopyFile(AppDir + '\' + R.Name, BackupDir + '\' + R.Name, False);
+            if not ForceDirectories(BackupDir) then
+            begin
+              Result := False;
+              Exit;
+            end;
+            if not CopyFile(AppDir + '\' + R.Name, BackupDir + '\' + R.Name, False) then
+            begin
+              Result := False;
+              Exit;
+            end;
           end;
         end;
       until not FindNext(R);
@@ -267,13 +276,22 @@ procedure RemoveLegacyApps;
 var
   I, Code: Integer;
   ExePath, UninstExe, ElevatedCmd: string;
+  BackupOk: Boolean;
 begin
   ElevatedCmd := '';
   for I := 0 to 3 do
   begin
     if not (LegacyApps[I].Running or LegacyApps[I].HasTask or LegacyApps[I].Installed) then Continue;
 
-    // 1. Ask Inno-based utilities to quit gracefully (turns off Ambilight LEDs cleanly)
+    // 1. Back up any local config files before stopping/uninstalling; skip removal on backup failure
+    if LegacyApps[I].Name = 'kbdhaptic' then
+      BackupOk := BackupLegacyLocalConfigs(LegacyApps[I].Path1, 'kbdhaptic-local') and
+                  ((LegacyApps[I].Path2 = '') or BackupLegacyLocalConfigs(LegacyApps[I].Path2, 'kbdhaptic-programs'))
+    else
+      BackupOk := BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
+    if not BackupOk then Continue;
+
+    // 2. Ask Inno-based utilities to quit gracefully (turns off Ambilight LEDs cleanly)
     if (LegacyApps[I].Name <> 'kbdhaptic') and DirExists(LegacyApps[I].Path1) then
     begin
       ExePath := LegacyApps[I].Path1 + '\' + LegacyApps[I].ProcName;
@@ -281,7 +299,7 @@ begin
         Exec(ExePath, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
     end;
 
-    // 2. Kill any lingering process and delete scheduled logon task
+    // 3. Kill any lingering process and delete scheduled logon task
     Exec('taskkill.exe', '/IM "' + LegacyApps[I].ProcName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Sleep(250);
     if not Exec('schtasks.exe', '/Delete /TN "' + LegacyApps[I].TaskName + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
@@ -292,11 +310,6 @@ begin
         ElevatedCmd := ElevatedCmd + 'schtasks /Delete /TN "' + LegacyApps[I].TaskName + '" /F';
       end;
     end;
-
-    // 3. Back up any local config files before uninstalling
-    BackupLegacyLocalConfigs(LegacyApps[I].Path1, LegacyApps[I].Name);
-    if LegacyApps[I].Path2 <> '' then
-      BackupLegacyLocalConfigs(LegacyApps[I].Path2, LegacyApps[I].Name);
 
     // 4. Run Inno uninstaller if registered
     UninstExe := GetQuietUninstallExe(LegacyApps[I].UninstKey);

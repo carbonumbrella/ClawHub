@@ -295,9 +295,10 @@ namespace ClawHub
         private void EnsureAutostartEnabled()
         {
             if (Cfg.Autostart && LogonTask.Exists()) return;
+            bool ok = !string.IsNullOrEmpty(Environment.ProcessPath) &&
+                      LogonTask.Create(Environment.ProcessPath, "--tray", "ClawHub background utilities");
+            if (!ok) return;
             Cfg.Autostart = true;
-            if (Environment.ProcessPath is string exe && !string.IsNullOrEmpty(exe))
-                LogonTask.Create(exe, "--tray", "ClawHub background utilities");
             bool prev = _loading;
             _loading = true;
             ChkAutostart.IsChecked = true;
@@ -459,34 +460,32 @@ namespace ClawHub
         private void BtnWakeDisable_Click(object sender, RoutedEventArgs e)
         {
             if (_wakeItems.Count == 0) return;
-            var (ok, err) = SleepEngine.DisableWakeSourcesElevated(_wakeItems);
-            if (!ok)
-            {
-                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            else
+            var (ok, err, succeeded) = SleepEngine.DisableWakeSourcesElevated(_wakeItems);
+            if (succeeded.Count > 0)
             {
                 foreach (var w in _wakeItems)
-                    if (!_sleepCfg.DisabledWakeSources.Any(d => d.Id == w.Id))
+                {
+                    if (succeeded.Contains(w.Id) && !_sleepCfg.DisabledWakeSources.Any(d => d.Id == w.Id))
                         _sleepCfg.DisabledWakeSources.Add(new WakeSourceItem { Kind = w.Kind, Id = w.Id, DisplayName = w.DisplayName });
+                }
                 SleepEngine.SaveConfig(_sleepCfg);
             }
+            if (!ok)
+                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
             RefreshSleepStatus();
         }
 
         private void BtnWakeRestore_Click(object sender, RoutedEventArgs e)
         {
             if (_sleepCfg.DisabledWakeSources.Count == 0) return;
-            var (ok, err) = SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources);
-            if (!ok)
+            var (ok, err, succeeded) = SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources);
+            if (succeeded.Count > 0)
             {
-                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            else
-            {
-                _sleepCfg.DisabledWakeSources.Clear();
+                _sleepCfg.DisabledWakeSources.RemoveAll(d => succeeded.Contains(d.Id));
                 SleepEngine.SaveConfig(_sleepCfg);
             }
+            if (!ok)
+                MessageBox.Show(err ?? "Error", "ClawHub", MessageBoxButton.OK, MessageBoxImage.Warning);
             RefreshSleepStatus();
         }
 

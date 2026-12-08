@@ -141,11 +141,42 @@ namespace ClawHub
         {
             public string EnumPath { get; set; } = "";
             public string? Driver { get; set; }
-            public string? OrigBlock0 { get; set; }
-            public string? OrigBlock1 { get; set; }
+            public bool HadDeviceOverride { get; set; }
+            public string? DeviceBlock0 { get; set; }
+            public string? DeviceBlock1 { get; set; }
+            public bool HadDriverOverride { get; set; }
+            public string? DriverBlock0 { get; set; }
+            public string? DriverBlock1 { get; set; }
         }
 
         private static readonly string EdidBackupPath = Path.Combine(HubSettings.Dir, "edid-backup.json");
+        private static readonly Regex ValidEnumPathRx = new(@"^SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_&.-]+\\Device Parameters$", RegexOptions.Compiled);
+        private static readonly Regex ValidDriverRx = new(@"^\{4d36e96e-e325-11ce-bfc1-08002be10318\}\\[0-9]{4}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static bool IsValidEdidBlock(string? b64)
+        {
+            if (string.IsNullOrEmpty(b64)) return true;
+            try
+            {
+                byte[] raw = Convert.FromBase64String(b64);
+                return raw.Length >= 128 && raw.Length % 128 == 0;
+            }
+            catch { return false; }
+        }
+
+        private static bool HasClawHubSignature(string enumPath)
+        {
+            try
+            {
+                using var k = Registry.LocalMachine.OpenSubKey(enumPath + @"\EDID_OVERRIDE");
+                if (k?.GetValue("0") is not byte[] b0 || b0.Length < 46) return false;
+                return b0[38] == 0xA9 && b0[39] == 0x3C
+                    && b0[40] == 0xA9 && b0[41] == 0x00
+                    && b0[42] == 0xA1 && b0[43] == 0x3C
+                    && b0[44] == 0xA1 && b0[45] == 0x00;
+            }
+            catch { return false; }
+        }
 
         public static bool IsCustomResolutionInstalled()
         {
@@ -162,24 +193,34 @@ namespace ClawHub
         public static (bool Ok, string Message) InstallCustomResolutions()
         {
             string? devParams = FindActiveDisplayEnumPath();
-            if (string.IsNullOrEmpty(devParams))
+            if (string.IsNullOrEmpty(devParams) || !ValidEnumPathRx.IsMatch(devParams))
                 return (false, "Active internal display EDID not found.");
 
-            // Save per-display backup of any pre-existing EDID_OVERRIDE before modifying
+            // Save separate per-branch backups of any pre-existing EDID_OVERRIDE before modifying
             try
             {
                 string devNode = devParams.Substring(0, devParams.Length - @"\Device Parameters".Length);
                 string? driver = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
-                using var ov = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
-                var backup = new EdidBackup
-                {
-                    EnumPath = devParams,
-                    Driver = driver,
-                    OrigBlock0 = ov?.GetValue("0") is byte[] b0 ? Convert.ToBase64String(b0) : null,
-                    OrigBlock1 = ov?.GetValue("1") is byte[] b1 ? Convert.ToBase64String(b1) : null
-                };
+                if (driver != null && !ValidDriverRx.IsMatch(driver)) driver = null;
+
+                using var devOv = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
+                using var drvOv = driver != null
+                    ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{driver}\EDID_OVERRIDE")
+                    : null;
+
                 if (!File.Exists(EdidBackupPath))
                 {
+                    var backup = new EdidBackup
+                    {
+                        EnumPath = devParams,
+                        Driver = driver,
+                        HadDeviceOverride = devOv != null,
+                        DeviceBlock0 = devOv?.GetValue("0") is byte[] db0 ? Convert.ToBase64String(db0) : null,
+                        DeviceBlock1 = devOv?.GetValue("1") is byte[] db1 ? Convert.ToBase64String(db1) : null,
+                        HadDriverOverride = drvOv != null,
+                        DriverBlock0 = drvOv?.GetValue("0") is byte[] rb0 ? Convert.ToBase64String(rb0) : null,
+                        DriverBlock1 = drvOv?.GetValue("1") is byte[] rb1 ? Convert.ToBase64String(rb1) : null
+                    };
                     Directory.CreateDirectory(HubSettings.Dir);
                     File.WriteAllText(EdidBackupPath, JsonSerializer.Serialize(backup));
                 }
@@ -226,44 +267,65 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
         public static (bool Ok, string Message) RemoveCustomResolutions()
         {
             EdidBackup? backup = null;
-            try
+            bool hasBackupFile = File.Exists(EdidBackupPath);
+            if (hasBackupFile)
             {
-                if (File.Exists(EdidBackupPath))
+                try
+                {
                     backup = JsonSerializer.Deserialize<EdidBackup>(File.ReadAllText(EdidBackupPath));
+                }
+                catch
+                {
+                    return (false, "EDID backup file is corrupted; refusing to overwrite current override.");
+                }
+                if (backup == null ||
+                    !ValidEnumPathRx.IsMatch(backup.EnumPath) ||
+                    (!string.IsNullOrEmpty(backup.Driver) && !ValidDriverRx.IsMatch(backup.Driver)) ||
+                    !IsValidEdidBlock(backup.DeviceBlock0) || !IsValidEdidBlock(backup.DeviceBlock1) ||
+                    !IsValidEdidBlock(backup.DriverBlock0) || !IsValidEdidBlock(backup.DriverBlock1))
+                {
+                    return (false, "EDID backup file failed validation; refusing to overwrite current override.");
+                }
             }
-            catch { }
 
-            string? targetDp = !string.IsNullOrWhiteSpace(backup?.EnumPath) ? backup.EnumPath : FindActiveDisplayEnumPath();
-            if (string.IsNullOrWhiteSpace(targetDp))
+            string? targetDp = hasBackupFile ? backup!.EnumPath : FindActiveDisplayEnumPath();
+            if (string.IsNullOrWhiteSpace(targetDp) || !ValidEnumPathRx.IsMatch(targetDp))
                 return (false, "Target display EDID path not found.");
 
-            string? targetDriver = backup?.Driver;
+            if (!hasBackupFile && !HasClawHubSignature(targetDp))
+                return (false, "No EDID backup found and current override does not match ClawHub.");
+
+            string? targetDriver = hasBackupFile ? backup!.Driver : null;
             if (string.IsNullOrWhiteSpace(targetDriver))
             {
                 try
                 {
                     string devNode = targetDp.Substring(0, targetDp.Length - @"\Device Parameters".Length);
-                    targetDriver = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
+                    string? cand = Registry.LocalMachine.OpenSubKey(devNode)?.GetValue("Driver")?.ToString();
+                    if (cand != null && ValidDriverRx.IsMatch(cand)) targetDriver = cand;
                 }
                 catch { }
             }
 
             string escDp = targetDp.Replace("'", "''");
             string escDrv = (targetDriver ?? "").Replace("'", "''");
-            string b0 = backup?.OrigBlock0 ?? "";
-            string b1 = backup?.OrigBlock1 ?? "";
+            bool hadDev = hasBackupFile && backup!.HadDeviceOverride;
+            bool hadDrv = hasBackupFile && backup!.HadDriverOverride;
+            string db0 = backup?.DeviceBlock0 ?? "";
+            string db1 = backup?.DeviceBlock1 ?? "";
+            string rb0 = backup?.DriverBlock0 ?? "";
+            string rb1 = backup?.DriverBlock1 ?? "";
 
             string script = $$"""
 $ErrorActionPreference = 'Stop'
 $dp = "HKLM:\{{escDp}}"
 $ov1 = Join-Path $dp "EDID_OVERRIDE"
-$b0 = "{{b0}}"
-$b1 = "{{b1}}"
 
-function Restore-Or-Remove($ovPath) {
-    if ($b0 -ne "") {
+function Restore-Or-Remove($ovPath, [bool]$hadPrev, [string]$b0, [string]$b1) {
+    if ($hadPrev) {
         if (-not (Test-Path $ovPath)) { New-Item -Path $ovPath -Force | Out-Null }
-        Set-ItemProperty -Path $ovPath -Name "0" -Value ([Convert]::FromBase64String($b0)) -Type Binary
+        if ($b0 -ne "") { Set-ItemProperty -Path $ovPath -Name "0" -Value ([Convert]::FromBase64String($b0)) -Type Binary }
+        else { Remove-ItemProperty -Path $ovPath -Name "0" -ErrorAction SilentlyContinue }
         if ($b1 -ne "") { Set-ItemProperty -Path $ovPath -Name "1" -Value ([Convert]::FromBase64String($b1)) -Type Binary }
         else { Remove-ItemProperty -Path $ovPath -Name "1" -ErrorAction SilentlyContinue }
     } elseif (Test-Path $ovPath) {
@@ -271,9 +333,9 @@ function Restore-Or-Remove($ovPath) {
     }
 }
 
-Restore-Or-Remove $ov1
+Restore-Or-Remove $ov1 ${{(hadDev ? "$true" : "$false")}} "{{db0}}" "{{db1}}"
 if ("{{escDrv}}" -ne "") {
-    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE"
+    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE" ${{(hadDrv ? "$true" : "$false")}} "{{rb0}}" "{{rb1}}"
 }
 
 $gpu = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "OK" } | Select-Object -First 1
@@ -322,9 +384,13 @@ if ($gpu) { pnputil /restart-device "$($gpu.InstanceId)" | Out-Null }
 
                 var installedIcm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"spool\drivers\color\PN8007QB1_2_cal.icm");
                 string? dev = GetPrimaryMonitorDeviceName();
-                bool associated = dev != null && WcsAssociateColorProfileWithDevice(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, installedIcm, dev);
-                if (!associated)
+                if (dev == null || !WcsAssociateColorProfileWithDevice(WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER, installedIcm, dev))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    string detail = err != 0 ? new Win32Exception(err).Message : "Primary monitor not found";
                     Process.Start(new ProcessStartInfo("colorcpl.exe") { UseShellExecute = true });
+                    return (false, detail);
+                }
                 return (true, Lang.S("ColorApplyOk"));
             }
             catch (Exception ex)
