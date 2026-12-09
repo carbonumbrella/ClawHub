@@ -55,8 +55,8 @@ namespace ClawHub
             ["CloseTip"] = ("Закрыть", "Close"),
             ["TraySettings"] = ("Настройки", "Settings"),
             ["TrayExit"] = ("Выход", "Exit"),
-            ["Tab0"] = ("Экран и VRR", "Display & VRR"),
-            ["Tab1"] = ("Сон и питание", "Sleep & Power"),
+            ["Tab0"] = ("Сон и питание", "Sleep & Power"),
+            ["Tab1"] = ("Экран и VRR", "Display & VRR"),
             ["Tab2"] = ("Подсветка", "Ambilight"),
             ["Tab3"] = ("Ввод и система", "Input & System"),
 
@@ -107,11 +107,11 @@ namespace ClawHub
             // Tab 0: Display & VRR
             ["SecVrr"] = ("INTEL ARC SYNC (VRR) И LFC", "INTEL ARC SYNC (VRR) & LFC"),
             ["TipVrr"] = (
-                "Снижает нижнюю границу адаптивной частоты экрана (48..120 Гц вместо заводских 60..120 Гц) и управляет компенсацией низкого FPS (LFC).",
-                "Lowers the adaptive refresh rate floor (48..120 Hz vs stock 60..120 Hz) and controls Low Framerate Compensation (LFC)."),
-            ["VrrFull"] = ("Полный 48..120", "Full 48..120"),
-            ["VrrStock"] = ("Сток 60..120", "Stock 60..120"),
-            ["VrrOff"] = ("Выкл (120)", "Off (120)"),
+                "«Полный» использует весь диапазон VRR экрана. «Сток» включает профиль совместимости Intel. Активный диапазон считывается из драйвера. LFC сглаживает движение при падении FPS ниже нижней границы VRR.",
+                "Full uses the display's entire VRR range. Stock enables Intel's compatibility profile. The active range comes from the driver. LFC smooths motion when the frame rate falls below the VRR floor."),
+            ["VrrFull"] = ("Полный", "Full"),
+            ["VrrStock"] = ("Сток", "Stock"),
+            ["VrrOff"] = ("Выкл", "Off"),
             ["VrrOff60"] = ("Выкл (60)", "Off (60)"),
             ["LfcTitle"] = ("LFC (Low Framerate Compensation)", "LFC (Low Framerate Compensation)"),
             ["LfcSub"] = ("Сглаживание при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
@@ -133,8 +133,14 @@ namespace ClawHub
 
             ["SecRotate"] = ("АВТОПОВОРОТ ЭКРАНА", "SCREEN AUTO-ROTATE"),
             ["TipRotate"] = (
-                "Автоматически поворачивает экран по датчику ориентации с учётом системного замка поворота Windows.",
-                "Rotates the screen from the orientation sensor while respecting the Windows rotation lock."),
+                "1. Включите «Автоповорот экрана» в ClawHub. Если Windows запросит разрешение, подтвердите его.\n\n" +
+                "2. Откройте быстрые настройки Windows. Если панель задач видна, коснитесь области со значками Wi-Fi, звука и батареи. Если её скрыла игра или полноэкранное приложение, проведите пальцем от края внутрь экрана там, где обычно находятся эти значки.\n\n" +
+                "3. Найдите «Блокировка поворота». Выключите её, чтобы экран поворачивался по датчику, или включите, чтобы зафиксировать текущую ориентацию.\n\n" +
+                "Если плитки нет, проверьте «Параметры → Система → Дисплей → Масштаб и макет». Если переключателя там тоже нет после первого включения, перезапустите Windows и проверьте ещё раз.",
+                "1. Turn on Screen auto-rotate in ClawHub. If Windows asks for permission, confirm it.\n\n" +
+                "2. Open Windows Quick Settings. If the taskbar is visible, tap the Wi-Fi, sound, and battery area. If a game or full-screen app is covering it, swipe inward from the screen edge where those icons usually appear.\n\n" +
+                "3. Find Rotation lock. Turn it off to let the sensor rotate the screen, or turn it on to keep the current orientation.\n\n" +
+                "If the tile is missing, check Settings → System → Display → Scale & layout. If the switch is also missing after first-time setup, restart Windows and check again."),
             ["RotateTitle"] = ("Автоповорот экрана", "Screen auto-rotate"),
 
             // Tab 1: Sleep & Power
@@ -152,6 +158,15 @@ namespace ClawHub
             ["H3"] = ("3 ч", "3h"),
 
             ["SecWakeLog"] = ("ПОСЛЕДНИЙ СОН", "LAST SLEEP"),
+            ["TipLastSleep"] = (
+                "Последний сон — сколько времени прошло от входа в режим ожидания до полного пробуждения. Если Windows разбила этот период на несколько записей и журнал подтверждает, что ожидание продолжилось, ClawHub объединяет их.\n\n" +
+                "Аппаратный сон (DRIPS) — суммарное время в глубоком энергосберегающем режиме. Процент в скобках показывает его долю от всего периода ожидания.\n\n" +
+                "Переходы DRIPS — сколько переходов в глубокий энергосберегающий режим зарегистрировала Windows. Они могут происходить при погашенном экране.\n\n" +
+                "Сессии Windows — сколько записей ClawHub объединил в один период. Счётчик появляется, если записей две или больше.",
+                "Last sleep — the time from entering standby to fully waking up. When Windows splits this period into multiple records and the log confirms that standby continued, ClawHub combines them.\n\n" +
+                "Hardware sleep (DRIPS) — total time in the deepest low-power state. The percentage shows its share of the entire standby period.\n\n" +
+                "DRIPS transitions — the number of entries into the deepest low-power state recorded by Windows. They can occur with the screen off.\n\n" +
+                "Windows sessions — the number of records ClawHub combined into one period. The count appears when two or more records were combined."),
             ["NoSleepLog"] = ("Нет данных о последнем сне.", "No recent sleep session data."),
 
             ["SecPowerBtn"] = ("КНОПКА ПИТАНИЯ И ЗАЩИТА", "POWER BUTTON & PROTECTION"),
@@ -182,6 +197,9 @@ namespace ClawHub
             ["SecAmbState"] = ("ПОДСВЕТКА КОНТРОЛЛЕРА", "CONTROLLER BACKLIGHT"),
             ["AmbEnable"] = ("Включить динамическую подсветку", "Enable dynamic backlight"),
             ["AmbEnableSub"] = ("Захват цветов экрана и обновление подсветки стиков и кнопок в реальном времени", "Screen color capture and real-time stick and button backlighting"),
+            ["AmbUntestedModel"] = ("Подсветка на вашей модели ещё не проверена. Некоторые режимы могут не работать.",
+                "Lighting on your model has not been tested. Some modes may not work."),
+            ["AmbLedWriteFailed"] = ("Не удалось управлять подсветкой контроллера", "Could not control the controller lighting"),
             ["AmbModeLabel"] = ("Режим подсветки", "Lighting mode"),
             ["ModeAmbient"] = ("Мягкий", "Ambient"),
             ["ModeVibrant"] = ("Яркий", "Vibrant"),
@@ -224,7 +242,7 @@ namespace ClawHub
 
             ["SecOpt"] = ("ОПТИМИЗАЦИЯ WINDOWS 11", "WINDOWS 11 OPTIMIZATION"),
             ["OptSub"] = ("Скрипт optimize-handheld рекомендуется запускать после крупных обновлений Windows 11.", "Run optimize-handheld after major Windows 11 updates."),
-            ["BtnOptGh"] = ("Открыть optimize-handheld на GitHub", "Open optimize-handheld on GitHub"),
+            ["BtnOptGh"] = ("Открыть последний релиз на GitHub", "Open the latest release on GitHub"),
 
             ["SecHub"] = ("ПРИЛОЖЕНИЕ CLAWHUB", "CLAWHUB APP"),
             ["AutostartTitle"] = ("Запускать ClawHub при входе в Windows", "Start ClawHub at Windows logon"),

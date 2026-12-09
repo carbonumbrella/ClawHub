@@ -102,12 +102,12 @@ namespace ClawHub
                     int fps = battery && s.OnBattery == BatteryPolicy.Eco ? Math.Min(modeFps, 10) : modeFps;
                     long frameStart = sw.ElapsedTicks;
                     long frameTicks = (Stopwatch.Frequency + fps - 1) / fps;
+                    EngineStatus readyStatus = EngineStatus.None;
 
                     if (staticMode)
                     {
                         targets = StaticTargets(s);
                         if (buttonsOnly) Array.Clear(Current, 0, 24);
-                        Status = EngineStatus.None;  // header shows only pauses and problems
                     }
                     else
                     {
@@ -115,7 +115,7 @@ namespace ClawHub
                         {
                             float[]? grid = cap.Next(Math.Max(5, 1000 / fps));
                             if (grid != null) targets = ColorEngine.Targets(grid, cap.Width, cap.Height, s.Mode, s.Saturation, ScreenArea.Crop());
-                            Status = battery && s.OnBattery == BatteryPolicy.Eco ? EngineStatus.EcoOnBattery : EngineStatus.None;
+                            if (battery && s.OnBattery == BatteryPolicy.Eco) readyStatus = EngineStatus.EcoOnBattery;
                         }
                         catch (Exception e)
                         {
@@ -128,6 +128,7 @@ namespace ClawHub
                     if (!_run) break;
                     if (targets == null)
                     {
+                        Status = readyStatus;
                         WaitForFrame(sw, frameStart, frameTicks);
                         continue;
                     }
@@ -151,14 +152,19 @@ namespace ClawHub
                     bright = AbxyBrightness(bytes, bright, buttonsOnly);  // the screen's brightness, every mode
                     if (lastSent == null || bright != lastBright || !bytes.AsSpan().SequenceEqual(lastSent))
                     {
-                        if (_leds.Write(bytes, bright))
+                        if (!_leds.Write(bytes, bright))
                         {
-                            if (lastSent == null) AmbilightLog.Write($"LEDs updated (brightness {bright}%)");
-                            lastSent = bytes; lastBright = bright;
+                            Status = EngineStatus.LedNotFound;
+                            AmbilightLog.Write("HID write failed");
+                            lastSent = null;
+                            _stop.Wait(1000);
+                            continue;
                         }
-                        else { Status = EngineStatus.LedNotFound; AmbilightLog.Write("HID write failed"); _stop.Wait(1000); }
+                        if (lastSent == null) AmbilightLog.Write($"LEDs updated (brightness {bright}%)");
+                        lastSent = bytes; lastBright = bright;
                     }
 
+                    Status = readyStatus;
                     WaitForFrame(sw, frameStart, frameTicks);
                 }
             }

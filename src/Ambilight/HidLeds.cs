@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -8,21 +9,54 @@ namespace ClawHub
 {
     /// <summary>MSI Claw controller LEDs over the vendor HID interface (VID 0DB0: PID 1902 MI_00 COL02, or
     /// PID 1901 MI_01 in XInput mode, e.g. the Claw A8). Protocol from claw_ambilight.py (verified by live probe): report 0x0F, header
-    /// 0x3C, command 0x21 (write RAM profile), firmware 2.30+ addresses 0x02/0x4A, 9 LEDs, 4 frames
-    /// written so the static profile never cycles. RAM only: no flash wear.</summary>
+    /// 0x3C, command 0x21 (write RAM profile), 9 LEDs, 4 identical frames so the static profile never cycles.</summary>
     public sealed class HidLeds : IDisposable
     {
         public const int LedCount = 9;
-        const byte ReportId = 0x0F, Header = 0x3C, CmdWriteRam = 0x21, ModeStatic = 0x01, Add1 = 0x02, Add2 = 0x4A;
+        const byte ReportId = 0x0F, Header = 0x3C, CmdWriteRam = 0x21, ModeStatic = 0x01;
+        const ushort CurrentRgbAddress = 0x024A, LegacyRgbAddress = 0x01FA;
 
         SafeFileHandle? _h;
-        string? _path;
+        ushort _rgbAddress;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct HidAttributes
+        {
+            public int Size;
+            public ushort VendorId, ProductId, VersionNumber;
+        }
+
+        [DllImport("hid.dll")]
+        [return: MarshalAs(UnmanagedType.U1)]
+        static extern bool HidD_GetAttributes(SafeFileHandle h, ref HidAttributes attributes);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool WriteFile(SafeFileHandle h, byte[] buf, int len, out int written, IntPtr ovl);
+
+        internal static bool IsCurrentModelTested()
+        {
+            try
+            {
+                var model = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS",
+                    "SystemProductName", null) as string;
+                return IsTestedModel(model);
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+            {
+                return false;
+            }
+        }
+
+        internal static bool IsTestedModel(string? model)
+        {
+            string name = model?.Trim().ToUpperInvariant() ?? "";
+            return name is "CLAW 8 AI+" or "CLAW 8 AI+ A2VM" or "CLAW A8" or "CLAW A8 BZ2EM"
+                || name.StartsWith("CLAW 8 AI+ A2VM-", StringComparison.Ordinal)
+                || name.StartsWith("CLAW A8 BZ2EM-", StringComparison.Ordinal);
+        }
 
         /// <summary>The vendor interface takes the same LED command in both controller modes:
         /// PID 1902 MI_00 COL02 (Claw 8 AI+ as set up by ClawTweaks) and PID 1901 MI_01, the Xbox 360 (XInput)
@@ -60,52 +94,82 @@ namespace ClawHub
         bool Open()
         {
             _h?.Dispose();
-            _h = null;  // a disposed handle left here crashed the next Write when the controller was briefly gone (boot)
-            _path = FindDevicePath();  // again on every reopen: the controller can switch modes (PID 1901 <-> 1902)
-            if (_path == null) return false;
-            _h = CreateFileW(_path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); // RW, share RW, OPEN_EXISTING
-            return !_h.IsInvalid;
+            _h = null;
+            foreach (string path in DevicePaths())
+            {
+                var handle = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (handle.IsInvalid)
+                {
+                    handle.Dispose();
+                    continue;
+                }
+                var attributes = new HidAttributes { Size = Marshal.SizeOf<HidAttributes>() };
+                _rgbAddress = HidD_GetAttributes(handle, ref attributes)
+                    ? RgbAddressForVersion(attributes.VersionNumber)
+                    : CurrentRgbAddress;
+                _h = handle;
+                return true;
+            }
+            return false;
         }
+
+        // USB bcdDevice thresholds from the Linux hid-msi driver; retain the current layout when no version is available.
+        static ushort RgbAddressForVersion(ushort version) =>
+            version is 0 or >= 0x0300 or (>= 0x0217 and < 0x0300) or (>= 0x0166 and < 0x0200)
+                ? CurrentRgbAddress : LegacyRgbAddress;
 
         /// <summary>rgb: 27 bytes (9 LEDs x RGB). brightness 0..100.</summary>
         public bool Write(ReadOnlySpan<byte> rgb, int brightness)
         {
             if ((_h == null || _h.IsInvalid) && !Open()) return false;
-            byte[][] blocks = Blocks(rgb, brightness);
+            byte[][] blocks = Blocks(rgb, brightness, _rgbAddress);
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 bool failed = false;
                 foreach (byte[] block in blocks)
                 {
-                    if (!WriteFile(_h!, block, block.Length, out _, IntPtr.Zero))
+                    if (!WriteFile(_h!, block, block.Length, out int written, IntPtr.Zero) || written != block.Length)
                     {
                         failed = true;
                         break;
                     }
                 }
                 if (!failed) return true;
-                if (attempt == 0 && !Open()) return false;
+                if (attempt == 0)
+                {
+                    ushort previousAddress = _rgbAddress;
+                    if (!Open()) return false;
+                    if (_rgbAddress != previousAddress) blocks = Blocks(rgb, brightness, _rgbAddress);
+                }
             }
             return false;
         }
 
         public void Off() => Write(new byte[LedCount * 3], 0);
 
-        static byte[][] Blocks(ReadOnlySpan<byte> rgb, int brightness)
+        static byte[] WriteReport(int address, int dataLength)
+        {
+            var report = new byte[64];
+            report[0] = ReportId;
+            report[3] = Header;
+            report[4] = CmdWriteRam;
+            report[5] = 0x01;
+            BinaryPrimitives.WriteUInt16BigEndian(report.AsSpan(6), (ushort)address);
+            report[8] = (byte)dataLength;
+            return report;
+        }
+
+        static byte[][] Blocks(ReadOnlySpan<byte> rgb, int brightness, ushort address)
         {
             var blocks = new byte[4][];
-            var b0 = new byte[64];
-            b0[0] = ReportId; b0[3] = Header; b0[4] = CmdWriteRam; b0[5] = 0x01; b0[6] = Add1; b0[7] = Add2;
-            b0[8] = 0x20; b0[9] = 0x00; b0[10] = ModeStatic; b0[11] = LedCount; b0[12] = 0x03;
+            var b0 = WriteReport(address, 32);
+            b0[10] = ModeStatic; b0[11] = LedCount; b0[12] = 0x03;
             b0[13] = (byte)Math.Clamp(brightness, 0, 100);
             rgb.CopyTo(b0.AsSpan(14));
             blocks[0] = b0;
-            int[] offsets = { Add2 + 32, Add2 + 59, Add2 + 86 };
             for (int i = 0; i < 3; i++)
             {
-                var b = new byte[64];
-                b[0] = ReportId; b[3] = Header; b[4] = CmdWriteRam; b[5] = 0x01; b[6] = Add1;
-                b[7] = (byte)(offsets[i] & 0xFF); b[8] = (byte)rgb.Length;
+                var b = WriteReport(address + 32 + i * 27, rgb.Length);
                 rgb.CopyTo(b.AsSpan(9));
                 blocks[i + 1] = b;
             }

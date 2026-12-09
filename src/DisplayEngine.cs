@@ -88,6 +88,26 @@ namespace ClawHub
             return EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref dm) != 0 ? dm.dmDisplayFrequency : 0;
         }
 
+        internal static (uint Current, uint Max, bool Has60) GetRefreshRates()
+        {
+            var current = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+            if (EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref current) == 0)
+                return default;
+
+            uint max = current.dmDisplayFrequency;
+            bool has60 = max == 60;
+            var mode = new DEVMODE { dmSize = current.dmSize };
+            for (int i = 0; EnumDisplaySettings(null, i, ref mode) != 0; i++)
+            {
+                if (mode.dmPelsWidth != current.dmPelsWidth || mode.dmPelsHeight != current.dmPelsHeight ||
+                    mode.dmBitsPerPel != current.dmBitsPerPel || mode.dmDisplayFlags != current.dmDisplayFlags)
+                    continue;
+                max = Math.Max(max, mode.dmDisplayFrequency);
+                has60 |= mode.dmDisplayFrequency == 60;
+            }
+            return (current.dmDisplayFrequency, max, has60);
+        }
+
         public static bool SetRefreshHz(uint hz)
         {
             var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };

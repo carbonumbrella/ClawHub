@@ -23,6 +23,7 @@ namespace ClawHub
         private const string QuitEventName = "Local\\ClawHub_Quit";
 
         private const int WM_POWERBROADCAST = 0x0218;
+        private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
         private const int PBT_POWERSETTINGCHANGE = 0x8013;
         private static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
 
@@ -184,8 +185,8 @@ namespace ClawHub
                             "off" or "off60" => VrrMode.Off,
                             _ => VrrMode.Full
                         };
-                        uint curHz = DisplayEngine.GetCurrentRefreshHz();
-                        uint targetHz = want60 ? 60u : 120u;
+                        var (curHz, maxHz, has60) = DisplayEngine.GetRefreshRates();
+                        uint targetHz = want60 && has60 ? 60u : maxHz;
                         bool lfcMismatch = expected != VrrMode.Off && !snap.MatchesLfc(Config.VrrExpectedLfc);
                         if (snap.DetectedMode != expected || lfcMismatch || curHz != targetHz)
                         {
@@ -293,11 +294,20 @@ namespace ClawHub
 
         private IntPtr PowerWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == WM_POWERBROADCAST && wParam.ToInt32() == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
+            if (msg == WM_POWERBROADCAST)
             {
-                var ps = Marshal.PtrToStructure<POWERBROADCAST_SETTING>(lParam);
-                if (ps.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && Ambilight != null)
-                    Ambilight.DisplayOff = ps.Data == 0;
+                int powerEvent = wParam.ToInt32();
+                if (powerEvent == PBT_APMRESUMEAUTOMATIC)
+                    _win?.RefreshSleepTelemetryIfVisible();
+                else if (powerEvent == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
+                {
+                    var ps = Marshal.PtrToStructure<POWERBROADCAST_SETTING>(lParam);
+                    if (ps.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && ps.DataLength >= 1)
+                    {
+                        if (Ambilight != null) Ambilight.DisplayOff = ps.Data == 0;
+                        if (ps.Data == 1) _win?.RefreshSleepTelemetryIfVisible();
+                    }
+                }
             }
             return IntPtr.Zero;
         }

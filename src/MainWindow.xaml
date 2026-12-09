@@ -98,8 +98,8 @@
 
             <!-- Content Panels -->
             <Grid Grid.Row="2">
-                <!-- TAB 0: Display & VRR -->
-                <ScrollViewer x:Name="Panel0" Visibility="Visible" VerticalScrollBarVisibility="Auto">
+                <!-- TAB 1: Display & VRR -->
+                <ScrollViewer x:Name="DisplayPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -203,8 +203,8 @@
                     </Grid>
                 </ScrollViewer>
 
-                <!-- TAB 1: Sleep & Power -->
-                <ScrollViewer x:Name="Panel1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <!-- TAB 0: Sleep & Power -->
+                <ScrollViewer x:Name="SleepPanel" Visibility="Visible" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -254,7 +254,12 @@
                             <TextBlock Text="{DynamicResource Str_SecWakeLog}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap"/>
+                                    <DockPanel>
+                                        <local:HelpTip x:Name="SleepStatisticsHelp" DockPanel.Dock="Right" VerticalAlignment="Top"
+                                                       Text="{DynamicResource Str_TipLastSleep}"/>
+                                        <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}"
+                                                   FontSize="11.5" TextWrapping="Wrap"/>
+                                    </DockPanel>
                                     <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Border>
@@ -346,6 +351,8 @@
                                             <TextBlock Text="{DynamicResource Str_AmbEnableSub}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
+                                    <TextBlock x:Name="TxtAmbCompatibility" Text="{DynamicResource Str_AmbUntestedModel}"
+                                               Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock Text="{DynamicResource Str_AmbModeLabel}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">

@@ -94,6 +94,11 @@ namespace ClawHub
         public bool Available { get; set; }
         public DateTime Timestamp { get; set; }
         public bool WakeHistoryReadable { get; set; } = true;
+        public DateTime? StartedAt { get; set; }
+        public int SessionCount { get; set; }
+        public double UninterruptedSec => StartedAt is DateTime start
+            ? Math.Max(SleepSec, (Timestamp.ToUniversalTime() - start.ToUniversalTime()).TotalSeconds)
+            : SleepSec;
         public double SleepSec { get; set; }
         public double HwDripsSec { get; set; }
         public double ActiveSec { get; set; }
@@ -824,49 +829,33 @@ namespace ClawHub
                 var query = new EventLogQuery(
                     "System",
                     PathType.LogName,
-                    "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=507]]")
+                    "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=506 or EventID=507)]]")
                 {
                     ReverseDirection = true
                 };
 
                 DateTime cutoff = DateTime.Now.AddHours(-24);
                 using var reader = new EventLogReader(query);
+                var episode = new StandbyEpisode(res);
                 while (true)
                 {
                     using var ev = reader.ReadEvent();
                     if (ev == null) break;
-                    var map = ParseEventData(ev.ToXml());
-
                     DateTime ts = ev.TimeCreated ?? DateTime.Now;
-                    if (res.Available && ts < cutoff) break;
-                    if (!TryGetSleepDuration(map, out double sleepUs)) continue;
+                    if (res.Available && !episode.CanExtend && ts < cutoff) break;
 
-                    int.TryParse(map.TryGetValue("Reason", out var rs) ? rs : "0", out int reason);
-                    if (!res.Available)
+                    var map = ParseEventData(ev.ToXml());
+                    var transition = StandbyTransition.FromEvent(ts, map);
+                    if (ev.Id == 506)
                     {
-                        string? hwDrips = map.TryGetValue("SleepHwDripsResidencyInUs", out var shd) ? shd
-                            : (map.TryGetValue("HwDripsResidencyInUs", out var hd) ? hd : null);
-                        string active = map.TryGetValue("ActiveResidencyInUs", out var act) ? act : "0";
-                        string firstDrips = map.TryGetValue("FirstDripsEntryInUs", out var fd) ? fd : "0";
-                        string transitions = map.TryGetValue("DripsTransitions", out var dt) ? dt : "0";
-
-                        if (!double.TryParse(hwDrips, NumberStyles.None, CultureInfo.InvariantCulture, out double hwUs))
-                            hwUs = double.NaN;
-                        double.TryParse(active, NumberStyles.Any, CultureInfo.InvariantCulture, out double activeUs);
-                        double.TryParse(firstDrips, NumberStyles.Any, CultureInfo.InvariantCulture, out double firstUs);
-                        int.TryParse(transitions, out int trans);
-                        bool disc = map.TryGetValue("DisconnectedStandby", out var ds) && string.Equals(ds, "true", StringComparison.OrdinalIgnoreCase);
-
-                        res.Available = true;
-                        res.Timestamp = ts;
-                        res.SleepSec = sleepUs / 1_000_000.0;
-                        res.HwDripsSec = hwUs / 1_000_000.0;
-                        res.ActiveSec = activeUs / 1_000_000.0;
-                        res.FirstDripsSec = firstUs / 1_000_000.0;
-                        res.DripsTransitions = trans;
-                        res.Disconnected = disc;
+                        episode.TrackEntry(transition);
+                        continue;
                     }
 
+                    bool hasSleep = TryGetSleepDuration(map, out double sleepUs);
+                    episode.TrackExit(transition, map, hasSleep, sleepUs);
+                    if (!hasSleep) continue;
+                    int reason = transition.Reason;
                     // Kernel-Power 507 Reason 14 or 32 indicates a Modern Standby timer/maintenance wake
                     if (ts >= cutoff && (reason == 14 || reason == 32))
                     {
@@ -883,6 +872,81 @@ namespace ClawHub
 
             res.UnwantedWakes24h.Sort((a, b) => b.Timestamp.CompareTo(a.Timestamp));
             return res;
+        }
+
+        private readonly record struct StandbyTransition(DateTime Timestamp, int Reason, string? BootId,
+            string? ScenarioId, bool StandbyContinues)
+        {
+            public static StandbyTransition FromEvent(DateTime timestamp, Dictionary<string, string> data)
+            {
+                int.TryParse(data.GetValueOrDefault("Reason"), out int reason);
+                return new StandbyTransition(timestamp, reason, data.GetValueOrDefault("BootId"),
+                    data.GetValueOrDefault("ScenarioInstanceIdV2"),
+                    bool.TryParse(data.GetValueOrDefault("IsCsSessionInProgressOnExit"), out bool continues) && continues);
+            }
+        }
+
+        // EventLogReader returns newest first: a 507 exit, its matching 506 entry, then the previous 507.
+        private sealed class StandbyEpisode(SleepTelemetry result)
+        {
+            private StandbyTransition? _oldestExit;
+            private StandbyTransition? _matchingEntry;
+            public bool CanExtend { get; private set; } = true;
+
+            public void TrackEntry(StandbyTransition entry)
+            {
+                if (!CanExtend || _oldestExit is not StandbyTransition exit) return;
+                if (_matchingEntry != null || string.IsNullOrEmpty(exit.BootId) ||
+                    string.IsNullOrEmpty(exit.ScenarioId) || entry.BootId != exit.BootId ||
+                    entry.ScenarioId != exit.ScenarioId || entry.Timestamp > exit.Timestamp)
+                {
+                    CanExtend = false;
+                    return;
+                }
+
+                _matchingEntry = entry;
+                result.StartedAt = entry.Timestamp;
+            }
+
+            public void TrackExit(StandbyTransition exit, Dictionary<string, string> data, bool hasSleep, double sleepUs)
+            {
+                if (!CanExtend) return;
+                if (_oldestExit != null && (!hasSleep || _matchingEntry is not StandbyTransition entry ||
+                    !IsContinuousTransition(exit, entry)))
+                {
+                    CanExtend = false;
+                    return;
+                }
+                if (!hasSleep) return;
+
+                if (_oldestExit == null) result.Timestamp = exit.Timestamp;
+                _oldestExit = exit;
+                _matchingEntry = null;
+                result.StartedAt = null; // Next 506, if present, supplies this segment's start.
+
+                string? hardware = data.GetValueOrDefault("SleepHwDripsResidencyInUs") ??
+                    data.GetValueOrDefault("HwDripsResidencyInUs");
+                result.HwDripsSec += double.TryParse(hardware, NumberStyles.None, CultureInfo.InvariantCulture, out double hwUs)
+                    ? hwUs / 1_000_000.0 : double.NaN;
+                result.SleepSec += sleepUs / 1_000_000.0;
+                if (double.TryParse(data.GetValueOrDefault("ActiveResidencyInUs"), NumberStyles.None, CultureInfo.InvariantCulture, out double activeUs))
+                    result.ActiveSec += activeUs / 1_000_000.0;
+                if (double.TryParse(data.GetValueOrDefault("FirstDripsEntryInUs"), NumberStyles.None, CultureInfo.InvariantCulture, out double firstUs))
+                    result.FirstDripsSec = firstUs / 1_000_000.0;
+                if (int.TryParse(data.GetValueOrDefault("DripsTransitions"), out int transitions))
+                    result.DripsTransitions += transitions;
+                bool disconnected = bool.TryParse(data.GetValueOrDefault("DisconnectedStandby"), out bool disc) && disc;
+                result.Disconnected = result.SessionCount == 0 ? disconnected : result.Disconnected && disconnected;
+                result.SessionCount++;
+                result.Available = true;
+            }
+
+            private static bool IsContinuousTransition(StandbyTransition exit, StandbyTransition nextEntry)
+            {
+                var gap = nextEntry.Timestamp.ToUniversalTime() - exit.Timestamp.ToUniversalTime();
+                return exit.StandbyContinues && exit.Reason is 55 or 56 or 57 && exit.Reason == nextEntry.Reason &&
+                    exit.BootId == nextEntry.BootId && gap >= TimeSpan.Zero && gap <= TimeSpan.FromSeconds(2);
+            }
         }
 
         private static bool TryGetSleepDuration(Dictionary<string, string> data, out double durationUs)

@@ -9,9 +9,9 @@ namespace ClawHub
 {
     public enum VrrMode
     {
-        Full = 2,   // EXCELLENT: 48..120 Hz
-        Stock = 4,  // COMPATIBLE: 60..120 Hz
-        Off = 5     // OFF: 120..120 Hz
+        Full = 2,   // EXCELLENT
+        Stock = 4,  // COMPATIBLE
+        Off = 5     // OFF
     }
 
     public sealed class ArcSyncConfig
@@ -134,7 +134,7 @@ namespace ClawHub
                 var before = Query();
                 uint previousHz = DisplayEngine.GetCurrentRefreshHz();
                 if (!before.ControlLibOk || before.DetectedMode == null ||
-                    (mode != VrrMode.Off && !before.D3dOk) || previousHz == 0)
+                    (mode != VrrMode.Off && !before.D3dOk) || previousHz == 0 || targetHz == 0)
                     return (false, string.IsNullOrWhiteSpace(before.Error)
                         ? "Cannot read the current VRR, LFC or refresh-rate settings." : before.Error);
 

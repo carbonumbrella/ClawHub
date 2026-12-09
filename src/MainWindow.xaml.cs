@@ -20,6 +20,8 @@ namespace ClawHub
     {
         private readonly bool _renderOnly;
         private readonly DispatcherTimer _ambTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
+        private readonly DispatcherTimer _sleepTelemetryTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+        private bool _readingSleepTelemetry;
         private readonly SolidColorBrush[] _ledBrushes = new SolidColorBrush[9];
         private bool _loading = true;
         private AppConfig _sleepCfg = new();
@@ -50,7 +52,11 @@ namespace ClawHub
 
             if (!_renderOnly)
             {
+                if (HidLeds.IsCurrentModelTested()) TxtAmbCompatibility.Visibility = Visibility.Collapsed;
                 _ambTimer.Tick += (_, _) => UpdateAmbilightPreview();
+                _sleepTelemetryTimer.Tick += (_, _) => RefreshSleepTelemetryIfVisible();
+                SleepPanel.IsVisibleChanged += (_, _) => UpdateSleepTelemetryTimer();
+                StateChanged += (_, _) => UpdateSleepTelemetryTimer();
                 IsVisibleChanged += (_, _) =>
                 {
                     if (IsVisible) { UpdateAmbilightPreview(); _ambTimer.Start(); }
@@ -239,22 +245,40 @@ namespace ClawHub
 
         public void SelectTab(int index)
         {
-            if (Panel0 == null) return;
-            Panel0.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
-            Panel1.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (SleepPanel == null) return;
+            SleepPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+            DisplayPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
             Panel2.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
             Panel3.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
             RadioButton[] tabs = [NavTab0, NavTab1, NavTab2, NavTab3];
             if (index >= 0 && index < tabs.Length && tabs[index] != null) tabs[index].IsChecked = true;
         }
 
-        // ---- TAB 0: Display & VRR ----
+        // ---- TAB 1: Display & VRR ----
+        private static string FormatVrrRange(float min, float max) =>
+            float.IsFinite(min) && float.IsFinite(max) && min > 0 && max >= min ? $"{min:0.##}–{max:0.##}" : "";
+
+        private void UpdateVrrLabels(DriverSnapshot snap, uint maxHz)
+        {
+            string fullRange = snap.ControlLibOk ? FormatVrrRange(snap.MonMinHz, snap.MonMaxHz) : "";
+            string activeRange = snap.ControlLibOk ? FormatVrrRange(snap.ActiveMinHz, snap.ActiveMaxHz) : "";
+            if (snap.DetectedMode == VrrMode.Full && activeRange.Length > 0) fullRange = activeRange;
+            string stockRange = snap.DetectedMode == VrrMode.Stock ? activeRange : "";
+            Vrr48.Content = fullRange.Length > 0 ? $"{Lang.S("VrrFull")} {fullRange}" : Lang.S("VrrFull");
+            Vrr60.Content = stockRange.Length > 0 ? $"{Lang.S("VrrStock")} {stockRange}" : Lang.S("VrrStock");
+            VrrOff.Content = maxHz > 0 ? $"{Lang.S("VrrOff")} ({maxHz})" : Lang.S("VrrOff");
+        }
+
         private async Task RefreshDisplayStatusAsync()
         {
             _loading = true;
             try
             {
-                var (snap, hz) = await Task.Run(() => (ArcSyncEngine.Query(), DisplayEngine.GetCurrentRefreshHz()));
+                var (snap, rates) = await Task.Run(() => (ArcSyncEngine.Query(), DisplayEngine.GetRefreshRates()));
+                var (hz, maxHz, has60) = rates;
+                bool off60Available = has60 && maxHz != 60;
+                UpdateVrrLabels(snap, maxHz);
+                string range = FormatVrrRange(snap.ActiveMinHz, snap.ActiveMaxHz);
                 string lfcStr = snap.LfcEnabled ? "On" : "Off";
                 if (!snap.ControlLibOk)
                 {
@@ -268,17 +292,17 @@ namespace ClawHub
                     {
                         VrrMode.Full => Lang.S("VrrFull"),
                         VrrMode.Stock => Lang.S("VrrStock"),
-                        VrrMode.Off => (hz > 0 && hz <= 60) ? Lang.S("VrrOff60") : Lang.S("VrrOff"),
+                        VrrMode.Off => hz > 0 ? $"{Lang.S("VrrOff")} ({hz})" : Lang.S("VrrOff"),
                         _ => "?"
                     };
-                    TxtVrrStatus.Text = Lang.IsRu
-                        ? $"Режим: {modeStr} | LFC: {lfcStr} | Диапазон: {snap.ActiveMinHz:F0}..{snap.ActiveMaxHz:F0} Гц"
-                        : $"Mode: {modeStr} | LFC: {lfcStr} | Range: {snap.ActiveMinHz:F0}..{snap.ActiveMaxHz:F0} Hz";
+                    TxtVrrStatus.Text = Lang.IsRu ? $"Режим: {modeStr} | LFC: {lfcStr}" : $"Mode: {modeStr} | LFC: {lfcStr}";
+                    if (snap.DetectedMode != VrrMode.Off && range.Length > 0)
+                        TxtVrrStatus.Text += Lang.IsRu ? $" | Диапазон: {range} Гц" : $" | Range: {range} Hz";
                 }
                 bool want60 = Cfg.VrrExpectedMode == "off60";
                 var fallback = Cfg.VrrExpectedMode switch { "stock" => VrrMode.Stock, "off" or "off60" => VrrMode.Off, _ => VrrMode.Full };
                 var shownMode = snap.DetectedMode ?? fallback;
-                bool is60 = shownMode == VrrMode.Off && (snap.ControlLibOk ? (hz > 0 && hz <= 60) : want60);
+                bool is60 = shownMode == VrrMode.Off && off60Available && (snap.ControlLibOk ? hz == 60 : want60);
                 Vrr48.IsChecked = shownMode == VrrMode.Full;
                 Vrr60.IsChecked = shownMode == VrrMode.Stock;
                 VrrOff.IsChecked = shownMode == VrrMode.Off && !is60;
@@ -288,7 +312,7 @@ namespace ClawHub
                 Vrr48.IsEnabled = snap.ControlLibOk;
                 Vrr60.IsEnabled = snap.ControlLibOk;
                 VrrOff.IsEnabled = snap.ControlLibOk;
-                VrrOff60.IsEnabled = snap.ControlLibOk;
+                VrrOff60.IsEnabled = snap.ControlLibOk && off60Available;
                 ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode != VrrMode.Off;
             }
             catch (Exception ex)
@@ -351,7 +375,11 @@ namespace ClawHub
 
             await RunBusyAsync(async () =>
             {
-                var (ok, message) = await Task.Run(() => ArcSyncEngine.Apply(mode, lfc, off60 ? 60u : 120u));
+                var (ok, message) = await Task.Run(() =>
+                {
+                    var (_, maxHz, has60) = DisplayEngine.GetRefreshRates();
+                    return ArcSyncEngine.Apply(mode, lfc, off60 ? (has60 ? 60u : 0u) : maxHz);
+                });
                 if (ok)
                 {
                     Cfg.VrrExpectedMode = off60 ? "off60" : mode switch
@@ -435,7 +463,7 @@ namespace ClawHub
             await ShowResultAsync(result);
         });
 
-        // ---- TAB 1: Sleep & Power ----
+        // ---- TAB 0: Sleep & Power ----
         private async Task<bool> RefreshSleepStatusAsync()
         {
             _loading = true;
@@ -447,6 +475,7 @@ namespace ClawHub
                     return (cfg, SleepEngine.Query(cfg), SleepEngine.IsHibernateEnabled());
                 });
                 _sleepCfg = cfg;
+                RenderSleepTelemetry(snap.LastSleep);
                 if (!snap.Ok) return false;
                 _sleepLive = snap.Live;
                 _powerStatus = snap;
@@ -457,30 +486,6 @@ namespace ClawHub
                 BtnActHib.IsEnabled = hibOn;
 
                 SyncTimerButtons();
-
-                var telemetry = snap.LastSleep;
-                if (telemetry.Available)
-                {
-                    string hardware = double.IsFinite(telemetry.HwDripsSec)
-                        ? $"{telemetry.HwDripsSec * 100.0 / telemetry.SleepSec:F1}%" : Lang.S("PowerUnavailable");
-                    TxtLastSleep.Text = Lang.IsRu
-                        ? $"Последний сон: {telemetry.SleepSec / 60:F0} мин | аппаратный сон {hardware} | переходов: {telemetry.DripsTransitions}"
-                        : $"Last sleep: {telemetry.SleepSec / 60:F0} min | hardware sleep {hardware} | transitions: {telemetry.DripsTransitions}";
-                }
-                else TxtLastSleep.Text = Lang.S("NoSleepLog");
-
-                var wakes = telemetry.UnwantedWakes24h;
-                TxtLastSleepAlert.Visibility = wakes.Count > 0 || !telemetry.WakeHistoryReadable
-                    ? Visibility.Visible : Visibility.Collapsed;
-                if (!telemetry.WakeHistoryReadable && wakes.Count == 0)
-                    TxtLastSleepAlert.Text = Lang.S("WakeHistoryUnavailable");
-                else
-                {
-                    var lines = wakes.Take(3).Select(w => $"{w.Timestamp:HH:mm} {w.Source} ({w.Kind})");
-                    TxtLastSleepAlert.Text = Lang.S("WakeHistory24h") + " " + string.Join("; ", lines);
-                    if (!telemetry.WakeHistoryReadable)
-                        TxtLastSleepAlert.Text += " " + Lang.S("WakeHistoryUnavailable");
-                }
 
                 BtnWakeDisable.IsEnabled = _wakeItems.Count > 0;
                 BtnWakeRestore.IsEnabled = _sleepCfg.DisabledWakeSources.Count > 0;
@@ -500,6 +505,74 @@ namespace ClawHub
             }
             catch { return false; }
             finally { _loading = false; }
+        }
+
+        private void UpdateSleepTelemetryTimer()
+        {
+            if (!SleepPanel.IsVisible || WindowState == WindowState.Minimized)
+            {
+                _sleepTelemetryTimer.Stop();
+                return;
+            }
+
+            _sleepTelemetryTimer.Start();
+            RefreshSleepTelemetryIfVisible();
+        }
+
+        internal void RefreshSleepTelemetryIfVisible()
+        {
+            if (_sleepTelemetryTimer.IsEnabled && !IsBusy && !AppRef.ExitRequested)
+                _ = RefreshSleepTelemetryAsync();
+        }
+
+        private async Task RefreshSleepTelemetryAsync()
+        {
+            if (_readingSleepTelemetry) return;
+            _readingSleepTelemetry = true;
+            try
+            {
+                var telemetry = await Task.Run(SleepEngine.QueryLastSleepTelemetry);
+                if (_sleepTelemetryTimer.IsEnabled && !IsBusy && !AppRef.ExitRequested)
+                    RenderSleepTelemetry(telemetry);
+            }
+            finally { _readingSleepTelemetry = false; }
+        }
+
+        private void RenderSleepTelemetry(SleepTelemetry telemetry)
+        {
+            if (telemetry.Available)
+            {
+                double elapsed = telemetry.UninterruptedSec;
+                string duration = FormatDuration(Math.Max(1, (int)Math.Round(elapsed)));
+                string hardware = Lang.S("PowerUnavailable");
+                if (double.IsFinite(telemetry.HwDripsSec))
+                {
+                    int hardwareSeconds = (int)Math.Round(telemetry.HwDripsSec);
+                    string hardwareDuration = hardwareSeconds == 0 ? (Lang.IsRu ? "0 с" : "0s")
+                        : FormatDuration(hardwareSeconds);
+                    hardware = $"{hardwareDuration} ({telemetry.HwDripsSec * 100.0 / elapsed:F1}%)";
+                }
+                TxtLastSleep.Text = Lang.IsRu
+                    ? $"Последний сон: {duration} | аппаратный сон {hardware} | переходов DRIPS: {telemetry.DripsTransitions}"
+                    : $"Last sleep: {duration} | hardware sleep {hardware} | DRIPS transitions: {telemetry.DripsTransitions}";
+                if (telemetry.SessionCount > 1)
+                    TxtLastSleep.Text += Lang.IsRu ? $" | сессий Windows: {telemetry.SessionCount}"
+                        : $" | Windows sessions: {telemetry.SessionCount}";
+            }
+            else TxtLastSleep.Text = Lang.S("NoSleepLog");
+
+            var wakes = telemetry.UnwantedWakes24h;
+            TxtLastSleepAlert.Visibility = wakes.Count > 0 || !telemetry.WakeHistoryReadable
+                ? Visibility.Visible : Visibility.Collapsed;
+            if (!telemetry.WakeHistoryReadable && wakes.Count == 0)
+                TxtLastSleepAlert.Text = Lang.S("WakeHistoryUnavailable");
+            else
+            {
+                var lines = wakes.Take(3).Select(w => $"{w.Timestamp:HH:mm} {w.Source} ({w.Kind})");
+                TxtLastSleepAlert.Text = Lang.S("WakeHistory24h") + " " + string.Join("; ", lines);
+                if (!telemetry.WakeHistoryReadable)
+                    TxtLastSleepAlert.Text += " " + Lang.S("WakeHistoryUnavailable");
+            }
         }
 
         private void SyncTimerButtons()
@@ -797,7 +870,7 @@ namespace ClawHub
                     ? (Lang.IsRu ? "Работает: статическая подсветка (от батареи)" : "Running: static lighting (on battery)")
                     : (Lang.IsRu ? "Работает: Эко-режим от батареи (10 FPS)" : "Running: Eco on battery (10 FPS)"),
                 EngineStatus.CaptureUnavailable => Lang.IsRu ? "Ожидание захвата экрана..." : "Waiting for screen capture...",
-                EngineStatus.LedNotFound => Lang.IsRu ? "Контроллер MSI Claw не найден" : "MSI Claw controller not found",
+                EngineStatus.LedNotFound => Lang.S("AmbLedWriteFailed"),
                 _ when eng.Settings.Mode == LightMode.Buttons => eng.Settings.ButtonsOnly
                     ? (Lang.IsRu ? "Работает: подсветка кнопок ABXY" : "Running: ABXY button lighting")
                     : (Lang.IsRu ? "Работает: статичная подсветка стиков и ABXY" : "Running: static stick and ABXY lighting"),
@@ -853,7 +926,7 @@ namespace ClawHub
         }
 
         private void BtnOptimizeGitHub_Click(object sender, RoutedEventArgs e) =>
-            Process.Start(new ProcessStartInfo("https://github.com/carbonumbrella/optimize-handheld") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("https://github.com/carbonumbrella/optimize-handheld/releases/latest") { UseShellExecute = true });
 
         private async void ChkAutostart_Changed(object sender, RoutedEventArgs e)
         {
