@@ -47,6 +47,7 @@ namespace ClawHub
         private bool _updating;
 
         public string Hex { get; private set; } = "#FFFFFF";
+        internal FrameworkElement? GamepadPopup => _popup.IsOpen ? _popup.Child as FrameworkElement : null;
         public string Caption
         {
             get => _caption.Text;
@@ -136,6 +137,7 @@ namespace ClawHub
             root.SetResourceReference(Border.BackgroundProperty, "Bg");
             root.SetResourceReference(Border.BorderBrushProperty, "Border");
             KeyboardNavigation.SetTabNavigation(root, KeyboardNavigationMode.Cycle);
+            KeyboardNavigation.SetDirectionalNavigation(root, KeyboardNavigationMode.Contained);
             root.PreviewKeyDown += (_, e) =>
             {
                 if (e.Key != Key.Escape) return;

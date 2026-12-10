@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
@@ -14,6 +15,8 @@ using Microsoft.Win32;
 
 namespace ClawHub
 {
+    internal enum HibernateMenuState { Hidden, Shown, Blocked }
+
     public enum SleepProfile
     {
         Portable,
@@ -126,6 +129,10 @@ namespace ClawHub
 
     static class SleepEngine
     {
+        private const string HibernateMenuKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+        private const string ExplorerPolicyKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\Explorer";
+        private const string StartPolicyKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PolicyManager\current\device\Start";
+        private const string ShowHibernateOption = "ShowHibernateOption";
         const string SubSleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
         const string SubVideo = "7516b95f-f776-4464-8c53-06167f40cc99";
         const string SubNone = "fea3413e-7e05-4911-9a71-700331f1c294";
@@ -353,34 +360,84 @@ namespace ClawHub
             try
             {
                 using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power");
-                var val = key?.GetValue("HibernateEnabled");
-                return val != null && Convert.ToInt32(val) == 1;
+                return key?.GetValue("HibernateEnabled") is 1 && key.GetValue("HiberFileType") is not 1;
             }
             catch
             {
-                return true;
+                return false;
             }
         }
 
-        public static (bool Ok, string? Error) EnableHibernateElevated()
+        internal static HibernateMenuState GetHibernateMenuState() =>
+            ResolveHibernateMenuState(
+                Registry.GetValue(HibernateMenuKey, ShowHibernateOption, null) as int?,
+                Registry.GetValue(ExplorerPolicyKey, ShowHibernateOption, null) as int?,
+                Registry.GetValue(StartPolicyKey, "HideHibernate", null) as int?);
+
+        internal static HibernateMenuState ResolveHibernateMenuState(int? preference, int? policy, int? hide) =>
+            policy == 0 || hide == 1 ? HibernateMenuState.Blocked :
+            policy == 1 || preference == 1 ? HibernateMenuState.Shown : HibernateMenuState.Hidden;
+
+        internal static (bool Ok, string? Error) SetUpHibernateElevated(bool menuOnly)
         {
             try
             {
-                var psi = new ProcessStartInfo("powercfg.exe", "/hibernate on")
+                if (menuOnly)
+                {
+                    if (!IsHibernateEnabled()) return (false, Lang.S("HibDisabledHint"));
+                    var menu = GetHibernateMenuState();
+                    if (menu == HibernateMenuState.Blocked) return (false, Lang.S("HibernateMenuBlocked"));
+                    if (menu == HibernateMenuState.Shown) return (true, null);
+                }
+                else if (IsHibernateEnabled())
+                    return (true, null);
+
+                if (string.IsNullOrEmpty(Environment.ProcessPath)) return (false, Lang.S("UacFail"));
+                var psi = new ProcessStartInfo(Environment.ProcessPath,
+                    menuOnly ? "--show-hibernate-menu" : "--enable-hibernate")
                 {
                     UseShellExecute = true,
                     Verb = "runas",
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
                 using var p = Process.Start(psi);
-                if (p == null) return (false, "Failed to start elevated powercfg");
-                p.WaitForExit(15000);
-                return p.ExitCode == 0 ? (true, null) : (false, $"powercfg /hibernate on exited {p.ExitCode}");
+                if (p == null) return (false, Lang.S("UacFail"));
+                if (!p.WaitForExit(30000)) return (false, Lang.S("TimeoutErr"));
+                if (p.ExitCode == 2) return (false, Lang.S("HibernateMenuBlocked"));
+                if (p.ExitCode == 3) return (false, Lang.S("HibDisabledHint"));
+                if (p.ExitCode != 0 || !IsHibernateEnabled() ||
+                    (menuOnly && GetHibernateMenuState() != HibernateMenuState.Shown))
+                    return (false, Lang.S(menuOnly ? "HibernateMenuFailed" : "HibernateSetupFailed"));
+                return (true, null);
             }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return (false, Lang.S("UacFail")); }
             catch (Exception ex)
             {
                 return (false, ex.Message);
             }
+        }
+
+        internal static int RunHibernateSetup(bool menuOnly)
+        {
+            try
+            {
+                if (menuOnly)
+                {
+                    if (!IsHibernateEnabled()) return 3;
+                    var menu = GetHibernateMenuState();
+                    if (menu == HibernateMenuState.Blocked) return 2;
+                    if (menu == HibernateMenuState.Hidden)
+                        Registry.SetValue(HibernateMenuKey, ShowHibernateOption, 1, RegistryValueKind.DWord);
+                    return GetHibernateMenuState() == HibernateMenuState.Shown ? 0 : 1;
+                }
+
+                if (IsHibernateEnabled()) return 0;
+                string powercfg = Path.Combine(Environment.SystemDirectory, "powercfg.exe");
+                if (RunExe(powercfg, "/hibernate on").ExitCode != 0) return 1;
+                if (!IsHibernateEnabled() && RunExe(powercfg, "/hibernate /type full").ExitCode != 0) return 1;
+                return IsHibernateEnabled() ? 0 : 1;
+            }
+            catch { return 1; }
         }
 
         public static (bool Ok, string? Error) Apply(SleepSettings s)
@@ -401,12 +458,7 @@ namespace ClawHub
                     return (false, "Failed to read current power scheme values before applying changes.");
                 }
 
-                if ((s.AcHibSec > 0 || s.DcHibSec > 0 || s.ButtonAction == 2 || s.BatteryButtonAction == 2) && !IsHibernateEnabled())
-                {
-                    var (hibOk, hibErr) = EnableHibernateElevated();
-                    if (!hibOk) return (false, hibErr);
-                }
-
+                bool hibernateEnabled = IsHibernateEnabled();
                 var support = QueryPowerSupport();
                 bool hasHybrid = TryReadAcDc(sleepText, GuidHybridSleep, out int prevAcHyb, out int prevDcHyb);
                 bool hasNetwork = TryReadAcDc(noneText, GuidConnectivity, out int prevAcConn, out int prevDcConn);
@@ -423,17 +475,23 @@ namespace ClawHub
                 AddStep(true, SubSleep, GuidStandbyIdle, s.DcSleepSec, prevDcSleep);
                 if (s.AcSleepSec != prevAcSleep) AddStep(false, SubVideo, GuidVideoIdle, s.AcSleepSec, prevAcVideo);
                 if (s.DcSleepSec != prevDcSleep) AddStep(true, SubVideo, GuidVideoIdle, s.DcSleepSec, prevDcVideo);
-                AddStep(false, SubSleep, GuidHibernateIdle, s.AcHibSec, prevAcHib);
-                AddStep(true, SubSleep, GuidHibernateIdle, s.DcHibSec, prevDcHib);
-                AddStep(false, SubButtons, GuidPowerButton, s.ButtonAction, prevAcBtn);
-                AddStep(true, SubButtons, GuidPowerButton, s.BatteryButtonAction ?? s.ButtonAction, prevDcBtn);
+                if (hibernateEnabled)
+                {
+                    AddStep(false, SubSleep, GuidHibernateIdle, s.AcHibSec, prevAcHib);
+                    AddStep(true, SubSleep, GuidHibernateIdle, s.DcHibSec, prevDcHib);
+                }
+                int batteryButtonAction = s.BatteryButtonAction ?? s.ButtonAction;
+                if (hibernateEnabled || s.ButtonAction != 2)
+                    AddStep(false, SubButtons, GuidPowerButton, s.ButtonAction, prevAcBtn);
+                if (hibernateEnabled || batteryButtonAction != 2)
+                    AddStep(true, SubButtons, GuidPowerButton, batteryButtonAction, prevDcBtn);
                 if (support.Network && hasNetwork && support.AcPolicy == null)
                     AddStep(false, SubNone, GuidConnectivity, s.Connectivity, prevAcConn);
                 if (support.Network && hasNetwork && support.DcPolicy == null)
                     AddStep(true, SubNone, GuidConnectivity, s.BatteryConnectivity ?? s.Connectivity, prevDcConn);
                 AddStep(false, SubSleep, GuidRtcWake, s.RtcWake, prevAcRtc);
                 AddStep(true, SubSleep, GuidRtcWake, s.BatteryRtcWake ?? s.RtcWake, prevDcRtc);
-                if (support.Hybrid && hasHybrid)
+                if (hibernateEnabled && support.Hybrid && hasHybrid)
                 {
                     AddStep(false, SubSleep, GuidHybridSleep, s.HybridSleep, prevAcHyb);
                     AddStep(true, SubSleep, GuidHybridSleep, s.BatteryHybridSleep ?? s.HybridSleep, prevDcHyb);

@@ -71,6 +71,12 @@ namespace ClawHub
                 return;
             }
 
+            if (e.Args is ["--enable-hibernate"] or ["--show-hibernate-menu"])
+            {
+                Shutdown(SleepEngine.RunHibernateSetup(menuOnly: e.Args[0] == "--show-hibernate-menu"));
+                return;
+            }
+
             if (e.Args.Length >= 2 && e.Args[0] == "--render")
             {
                 Config = new HubSettings();
@@ -135,6 +141,7 @@ namespace ClawHub
 
             HubSettings.Saved += () => Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 800);
             Config = HubSettings.LoadForStartup();
+            SleepStudy.CleanupAbandonedReports();
             ApplyTheme(Config.ThemeMode);
             Lang.Apply(Resources, Config.Language);
 
@@ -178,15 +185,9 @@ namespace ClawHub
                     if (Config.VrrCheckOnLogon)
                     {
                         var snap = ArcSyncEngine.Query();
-                        bool want60 = Config.VrrExpectedMode == "off60";
-                        var expected = Config.VrrExpectedMode switch
-                        {
-                            "stock" => VrrMode.Stock,
-                            "off" or "off60" => VrrMode.Off,
-                            _ => VrrMode.Full
-                        };
-                        var (curHz, maxHz, has60) = DisplayEngine.GetRefreshRates();
-                        uint targetHz = want60 && has60 ? 60u : maxHz;
+                        var expected = Config.ExpectedVrrMode;
+                        var (curHz, maxHz, lowerHz, has60) = DisplayEngine.GetRefreshRates();
+                        uint targetHz = Config.GetExpectedRefreshRate(maxHz, lowerHz, has60);
                         bool lfcMismatch = expected != VrrMode.Off && !snap.MatchesLfc(Config.VrrExpectedLfc);
                         if (snap.DetectedMode != expected || lfcMismatch || curHz != targetHz)
                         {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -88,14 +89,14 @@ namespace ClawHub
             return EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref dm) != 0 ? dm.dmDisplayFrequency : 0;
         }
 
-        internal static (uint Current, uint Max, bool Has60) GetRefreshRates()
+        internal static (uint Current, uint Max, uint Lower, bool Has60) GetRefreshRates()
         {
             var current = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
             if (EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref current) == 0)
                 return default;
 
             uint max = current.dmDisplayFrequency;
-            bool has60 = max == 60;
+            var available = new HashSet<uint> { max };
             var mode = new DEVMODE { dmSize = current.dmSize };
             for (int i = 0; EnumDisplaySettings(null, i, ref mode) != 0; i++)
             {
@@ -103,9 +104,17 @@ namespace ClawHub
                     mode.dmBitsPerPel != current.dmBitsPerPel || mode.dmDisplayFlags != current.dmDisplayFlags)
                     continue;
                 max = Math.Max(max, mode.dmDisplayFrequency);
-                has60 |= mode.dmDisplayFrequency == 60;
+                available.Add(mode.dmDisplayFrequency);
             }
-            return (current.dmDisplayFrequency, max, has60);
+            return (current.dmDisplayFrequency, max, ChooseLowerRefreshRate(max, available), available.Contains(60));
+        }
+
+        internal static uint ChooseLowerRefreshRate(uint max, IReadOnlySet<uint> available)
+        {
+            uint half = max / 2;
+            if (half > 0 && max % 2 == 0 && available.Contains(half))
+                return half;
+            return max > 60 && available.Contains(60) ? 60u : 0;
         }
 
         public static bool SetRefreshHz(uint hz)

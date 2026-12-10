@@ -14,6 +14,7 @@ namespace ClawHub
             DependencyProperty.Register(nameof(Text), typeof(string), typeof(HelpTip), new PropertyMetadata(""));
 
         public string Text { get => (string)GetValue(TextProperty); set => SetValue(TextProperty, value); }
+        public double TextMaxWidth { get; set; } = 360;
 
         readonly Popup _popup = new Popup { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Bottom };
 
@@ -24,6 +25,9 @@ namespace ClawHub
             Margin = new Thickness(7, 0, 0, 0);
             VerticalAlignment = VerticalAlignment.Center;
             Cursor = Cursors.Hand;
+            Focusable = true;
+            BorderThickness = new Thickness(1);
+            BorderBrush = Brushes.Transparent;
             SetResourceReference(BackgroundProperty, "Ghost");
             var q = new TextBlock
             {
@@ -40,12 +44,39 @@ namespace ClawHub
             q.SetResourceReference(TextBlock.ForegroundProperty, "Sub");
             Child = q;
             _popup.PlacementTarget = this;
+            GotKeyboardFocus += (_, _) => SetResourceReference(BorderBrushProperty, "Accent");
+            LostKeyboardFocus += (_, _) =>
+            {
+                BorderBrush = Brushes.Transparent;
+                _popup.IsOpen = false;
+            };
             MouseLeftButtonUp += (_, e) =>
             {
-                if (!_popup.IsOpen) Build();
-                _popup.IsOpen = !_popup.IsOpen;
+                Focus();
+                Toggle();
                 e.Handled = true;
             };
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.Key is Key.Enter or Key.Space)
+            {
+                Toggle();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && _popup.IsOpen)
+            {
+                _popup.IsOpen = false;
+                e.Handled = true;
+            }
+        }
+
+        private void Toggle()
+        {
+            if (!_popup.IsOpen) Build();
+            _popup.IsOpen = !_popup.IsOpen;
         }
 
         Brush Res(string key, Brush fallback) => TryFindResource(key) as Brush ?? fallback;
@@ -56,7 +87,7 @@ namespace ClawHub
             {
                 Text = Text,
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 360,
+                MaxWidth = TextMaxWidth,
                 FontSize = 12.5,
                 LineHeight = 18,
                 Foreground = Res("Fg", Brushes.White)

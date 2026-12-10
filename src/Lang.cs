@@ -45,6 +45,16 @@ namespace ClawHub
         public static string F(string key, params object[] args) =>
             string.Format(Culture, S(key), args);
 
+        static readonly (string Ru, string En) SleepGuidance = (
+            "ClawHub помогает сократить число пробуждений, ограничивая разрешённые источники пробуждения. Windows может выполнять фоновые задачи с погашенным экраном. Если портативка проснётся, может включиться вентилятор.\n\n" +
+            "Портативку можно оставить в режиме сна на открытой поверхности, где вентиляционные отверстия свободны. Для переноски в закрытом кейсе безопаснее гибернация.",
+            "ClawHub helps reduce wake-ups by limiting which sources can wake the device. Windows can run background tasks with the screen off. If the handheld wakes up, the fan may turn on.\n\n" +
+            "You can leave the handheld in sleep mode on an open surface with its vents clear. Hibernate before carrying it in a closed case.");
+
+        static readonly (string Ru, string En) HibernateMenuPath = (
+            "Если кнопка питания настроена на сон, выберите «Пуск» → «Выключение» → «Гибернация».",
+            "If the power button is set to Sleep, select Start → Power → Hibernate.");
+
         static readonly Dictionary<string, (string Ru, string En)> Strings = new()
         {
             // Shell & Tray
@@ -76,6 +86,7 @@ namespace ClawHub
             ["DialogCancel"] = ("Отмена", "Cancel"),
             ["DialogReset"] = ("Сбросить", "Reset"),
             ["DialogOk"] = ("ОК", "OK"),
+            ["DialogGotIt"] = ("Понятно", "Got it"),
             ["BusyWorking"] = ("Выполняется операция…", "Working…"),
             ["ClawTweaksAdd"] = ("Добавить в ClawTweaks", "Add to ClawTweaks"),
             ["ClawTweaksUndo"] = ("Восстановить оригинал", "Restore original"),
@@ -107,12 +118,22 @@ namespace ClawHub
             // Tab 0: Display & VRR
             ["SecVrr"] = ("INTEL ARC SYNC (VRR) И LFC", "INTEL ARC SYNC (VRR) & LFC"),
             ["TipVrr"] = (
-                "«Полный» использует весь диапазон VRR экрана. «Сток» включает профиль совместимости Intel. Активный диапазон считывается из драйвера. LFC сглаживает движение при падении FPS ниже нижней границы VRR.",
-                "Full uses the display's entire VRR range. Stock enables Intel's compatibility profile. The active range comes from the driver. LFC smooths motion when the frame rate falls below the VRR floor."),
+                "Режим «Полный» использует весь диапазон VRR, который поддерживает экран. «Сток» включает профиль совместимости Intel. Активный диапазон ClawHub считывает из драйвера.\n\n" +
+                "Ступенька у нижней границы VRR. У Intel Arc движение может дёргаться даже при стабильной частоте кадров. Например, при диапазоне 60–120 Гц это заметно около 60 FPS, а при 72–144 Гц — около 72 FPS. Если в режиме «Полный» эта частота кадров попадает внутрь расширенного диапазона, экран напрямую подстраивается под кадры игры. Это помогает убрать рывки и сделать движение плавнее.\n\n" +
+                "LFC повторяет кадры, когда FPS падает ниже нижней границы VRR. В некоторых играх, например Forza Horizon 6, отключение LFC может сделать движение на экране плавнее даже при частоте около 40 FPS.\n\n" +
+                "Режимы «Выкл.» отключают VRR и задают фиксированную частоту. Вторая кнопка предлагает половину максимальной частоты или 60 Гц, если такой режим доступен в Windows. Эти режимы полезны при FPS выше диапазона VRR или при вертикальной синхронизации (VSync) с лимитом FPS.\n\n" +
+                "Для равномерного вывода с VSync выберите лимит, который игра стабильно держит и на который частота экрана делится без остатка. Тогда каждый кадр остаётся на экране одинаковое число обновлений.",
+                "Full uses the entire VRR range supported by the display. Stock enables Intel's compatibility profile. ClawHub reads the active range from the driver.\n\n" +
+                "Stutter near the lower limit of VRR. Intel Arc can stutter even at a steady frame rate. For example, this can happen around 60 FPS with a 60–120 Hz range or around 72 FPS with a 72–144 Hz range. If Full brings that frame rate within the wider VRR range, the display can sync directly with the game's frames. This can reduce stutter and make motion smoother.\n\n" +
+                "LFC repeats frames when FPS drops below the lower limit of VRR. In some games, such as Forza Horizon 6, turning off LFC can make motion look smoother even at around 40 FPS.\n\n" +
+                "Off modes disable VRR and set a fixed refresh rate. The second button offers half the maximum refresh rate or 60 Hz, depending on which modes Windows supports. These modes are useful above the VRR range or when using vertical sync (VSync) with a frame rate cap.\n\n" +
+                "For even frame pacing with VSync, choose a cap the game can maintain and that divides evenly into the refresh rate. Each frame then stays on screen for the same number of refreshes."),
+            ["VrrVSyncLimits"] = ("При {0} Гц подойдут {1} FPS.", "At {0} Hz, use {1} FPS."),
             ["VrrFull"] = ("Полный", "Full"),
             ["VrrStock"] = ("Сток", "Stock"),
             ["VrrOff"] = ("Выкл", "Off"),
-            ["VrrOff60"] = ("Выкл (60)", "Off (60)"),
+            ["VrrRefreshModesChanged"] = ("Доступные частоты экрана изменились. Выберите режим ещё раз.",
+                "The available refresh rates changed. Select a mode again."),
             ["LfcTitle"] = ("LFC (Low Framerate Compensation)", "LFC (Low Framerate Compensation)"),
             ["LfcSub"] = ("Сглаживание при падении FPS ниже границы VRR", "Smooth frame pacing below the VRR floor"),
             ["VrrCheckLogon"] = ("Восстанавливать после перезагрузки", "Restore after reboot"),
@@ -149,6 +170,9 @@ namespace ClawHub
             ["SrcAc"] = ("От сети", "Plugged in"),
             ["SleepAfter"] = ("Сон при простое", "Sleep after"),
             ["HibAfter"] = ("Гибернация после сна", "Hibernate after"),
+            ["TipHibernate"] = (
+                "Таймер гибернации начинает отсчёт после засыпания.\n\n" + SleepGuidance.Ru + " " + HibernateMenuPath.Ru,
+                "The hibernation timer starts when the device goes to sleep.\n\n" + SleepGuidance.En + " " + HibernateMenuPath.En),
             ["Off"] = ("Выкл", "Off"),
             ["M5"] = ("5 м", "5m"),
             ["M10"] = ("10 м", "10m"),
@@ -159,18 +183,40 @@ namespace ClawHub
 
             ["SecWakeLog"] = ("ПОСЛЕДНИЙ СОН", "LAST SLEEP"),
             ["TipLastSleep"] = (
-                "Последний сон — сколько времени прошло от входа в режим ожидания до полного пробуждения. Если Windows разбила этот период на несколько записей и журнал подтверждает, что ожидание продолжилось, ClawHub объединяет их.\n\n" +
-                "Аппаратный сон (DRIPS) — суммарное время в глубоком энергосберегающем режиме. Процент в скобках показывает его долю от всего периода ожидания.\n\n" +
-                "Переходы DRIPS — сколько переходов в глубокий энергосберегающий режим зарегистрировала Windows. Они могут происходить при погашенном экране.\n\n" +
-                "Сессии Windows — сколько записей ClawHub объединил в один период. Счётчик появляется, если записей две или больше.",
-                "Last sleep — the time from entering standby to fully waking up. When Windows splits this period into multiple records and the log confirms that standby continued, ClawHub combines them.\n\n" +
-                "Hardware sleep (DRIPS) — total time in the deepest low-power state. The percentage shows its share of the entire standby period.\n\n" +
-                "DRIPS transitions — the number of entries into the deepest low-power state recorded by Windows. They can occur with the screen off.\n\n" +
-                "Windows sessions — the number of records ClawHub combined into one period. The count appears when two or more records were combined."),
+                "Последний сон длится от входа в режим ожидания до полного пробуждения. ClawHub объединяет связанные сессии Windows и показывает их число.\n\n" +
+                "Аппаратный сон (DRIPS) показывает, сколько времени устройство провело в глубоком энергосберегающем режиме и какую долю сна это заняло.\n\n" +
+                "«Что мешало сну?» показывает время вне глубокого сна, расход заряда и активные компоненты, если Windows записала эти данные. Компоненты могут работать одновременно, поэтому их время нельзя складывать.",
+                "Last sleep covers the time from entering standby to fully waking up. ClawHub combines linked Windows sessions and shows their count.\n\n" +
+                "Hardware sleep (DRIPS) shows how long the device spent in its deepest power-saving state and what share of sleep that represents.\n\n" +
+                "What interrupted sleep? shows time outside deep sleep, battery use, and active components when Windows recorded those details. Components can be active at the same time, so their times should be read individually."),
             ["NoSleepLog"] = ("Нет данных о последнем сне.", "No recent sleep session data."),
+            ["SleepDripsCount"] = ("Входы в глубокий режим ({0} за последний сон) возможны и при погашенном экране.",
+                "Deep sleep entries ({0} during the last sleep) can occur with the screen off."),
+            ["SleepStudyButton"] = ("Что мешало сну?", "What interrupted sleep?"),
+            ["SleepStudyTitle"] = ("Активность во время сна", "Activity during sleep"),
+            ["SleepStudyPeriod"] = ("Сон с {0} до {1}", "Sleep period {0} to {1}"),
+            ["SleepStudyOutside"] = ("Вне глубокого сна суммарно {0}.", "Total time outside deep sleep: {0}."),
+            ["SleepStudyBattery"] = ("Расход заряда {0}% ({1} мВт·ч).", "Battery used: {0}% ({1} mWh)."),
+            ["SleepStudyActive"] = ("Активные компоненты по данным Windows", "Components Windows recorded as active"),
+            ["SleepStudyItem"] = ("• {0} · {1}", "• {0} · {1}"),
+            ["SleepStudyDetail"] = ("  В том числе {0} · {1}", "  Including {0} · {1}"),
+            ["SleepStudyPartial"] = ("Windows записала подробности только для части этого сна.", "Windows recorded details for only part of this sleep."),
+            ["SleepStudyNoDetails"] = ("Windows не записала, какие компоненты были активны во время этого сна.", "Windows did not record which components were active during this sleep."),
+            ["SleepStudyCancelled"] = ("Для отчёта Windows нужны права администратора. Запрос был отменён.", "Windows requires administrator permission for the report. The request was cancelled."),
+            ["SleepStudyTimedOut"] = ("Windows не закончила формировать отчёт вовремя. Попробуйте ещё раз.", "Windows did not finish generating the report in time. Try again."),
+            ["SleepStudyFailed"] = ("Не удалось получить отчёт о сне от Windows.", "Could not get the sleep report from Windows."),
+            ["SleepStudyPcie"] = ("Порт PCI Express", "PCI Express port"),
+            ["SleepStudyNvme"] = ("контроллер SSD (NVMe)", "SSD controller (NVMe)"),
+            ["SleepStudyPowerPhase"] = ("Фаза энергосбережения Windows", "Windows low-power phase"),
+            ["SleepStudySensors"] = ("Датчики Intel", "Intel sensors"),
+            ["LessThanTenthSecond"] = ("менее 0,1 с", "less than 0.1s"),
 
             ["SecPowerBtn"] = ("КНОПКА ПИТАНИЯ И ЗАЩИТА", "POWER BUTTON & PROTECTION"),
             ["PowerBtnAction"] = ("Действие кнопки питания", "Power button action"),
+            ["SleepWelcomeTitle"] = ("Сон и гибернация", "Sleep and hibernation"),
+            ["SleepWelcomeMessage"] = (
+                SleepGuidance.Ru + " Если пункт добавлен, выберите «Пуск» → «Выключение» → «Гибернация».",
+                SleepGuidance.En + " If the menu item is available, select Start → Power → Hibernate."),
             ["BtnSleep"] = ("Сон", "Sleep"),
             ["BtnHib"] = ("Гибернация", "Hibernate"),
             ["StandbyNet"] = ("Сеть во сне", "Network in standby"),
@@ -181,8 +227,30 @@ namespace ClawHub
             ["TipHybridSleep"] = ("При переходе в сон дополнительно сохраняет состояние в файл на диске на случай разряда батареи.", "Also saves memory to disk when sleeping in case power is lost."),
             ["SleepCheckLogon"] = ("Восстанавливать после перезагрузки", "Restore after reboot"),
             ["TipSleepCheckLogon"] = ("При входе в Windows проверяет настройки сна и восстанавливает их, если система их сбросила.", "Verifies sleep settings at logon and restores them if Windows resets them."),
-            ["EnableHib"] = ("Включить гибернацию Windows", "Enable Windows Hibernate"),
-            ["HibDisabledHint"] = ("Гибернация отключена в Windows: включите её, чтобы задать таймер или действие кнопки питания.", "Hibernate is disabled in Windows: enable it to configure timers and power button action."),
+            ["EnableHib"] = ("Включить гибернацию", "Enable hibernation"),
+            ["HibDisabledHint"] = ("Включите гибернацию, чтобы настроить таймер, назначить её на кнопку питания или добавить в меню «Пуск».",
+                "Enable hibernation to set a timer, assign it to the power button, or add it to the Start menu."),
+            ["HibernateEnableTitle"] = ("Включить гибернацию?", "Enable hibernation?"),
+            ["HibernateEnableConfirm"] = (
+                "Windows создаст или увеличит файл гибернации. Файл занимает место на диске, пока гибернация включена.\n{0}\n\n" +
+                "{1}\n\nПосле включения можно настроить таймер, назначить гибернацию на кнопку питания или добавить её в меню «Пуск».",
+                "Windows will create or enlarge the hibernation file. The file uses disk space while hibernation is enabled.\n{0}\n\n" +
+                "{1}\n\nOnce enabled, you can set a timer, assign hibernation to the power button, or add it to the Start menu."),
+            ["HibernateDiskFree"] = ("На системном диске ({0}) свободно {1:0.0} ГБ.", "Free space on the system drive ({0}) is {1:0.0} GB."),
+            ["HibernateDiskUnknown"] = ("Не удалось определить свободное место на системном диске.", "Could not determine the free space on the system drive."),
+            ["HibernateUseHint"] = SleepGuidance,
+            ["HibernateMenuHint"] = ("Добавьте «Гибернацию» в меню питания Windows для ручного перехода.",
+                "Add Hibernate to the Windows power menu to use it manually."),
+            ["ShowHibernateMenu"] = ("Добавить в меню «Пуск»", "Add to the Start menu"),
+            ["HibernateMenuTitle"] = ("Добавить «Гибернацию» в меню «Пуск»?", "Add Hibernate to the Start menu?"),
+            ["HibernateMenuConfirm"] = HibernateMenuPath,
+            ["HibernateMenuAccept"] = ("Добавить пункт", "Add menu item"),
+            ["HibernateMenuBlocked"] = ("Политика Windows скрывает «Гибернацию» в меню «Пуск».",
+                "Windows policy hides Hibernate from the Start menu."),
+            ["HibernateSetupFailed"] = ("Windows не смогла включить гибернацию. Проверьте свободное место на системном диске.",
+                "Windows could not enable hibernation. Check the free space on the system drive."),
+            ["HibernateMenuFailed"] = ("Windows не смогла добавить «Гибернацию» в меню питания.",
+                "Windows could not add Hibernate to the power menu."),
 
             ["SecWakeSrc"] = ("Источники пробуждения", "Wake sources"),
             ["TipWakeSrc"] = ("Показывает устройства и задачи, которым разрешено будить консоль из сна. Кнопка «Отключить» забирает это право, а «Вернуть права» восстанавливает его для отключённых ранее.", "Lists devices and tasks allowed to wake the console from sleep. Disable revokes wake permission; Restore grants it back to previously disabled items."),

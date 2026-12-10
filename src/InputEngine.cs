@@ -196,6 +196,13 @@ namespace ClawHub
             return XInputSetState(index, ref vibration) == 0;
         }
 
+        internal static bool TryReadGamepadButtons(uint index, out GamepadButtons buttons)
+        {
+            uint status = XInputGetState(index, out var state);
+            buttons = status == 0 ? (GamepadButtons)state.Gamepad.wButtons : GamepadButtons.None;
+            return status == 0;
+        }
+
         private void StopMotors()
         {
             if (_motorController is uint index) SetMotors(index, 0, 0);

@@ -8,6 +8,7 @@
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Foreground="{DynamicResource Fg}">
     <Window.Resources>
         <Style x:Key="NavTab" TargetType="RadioButton">
+            <Setter Property="KeyboardNavigation.AcceptsReturn" Value="True"/>
             <Setter Property="Foreground" Value="{DynamicResource Sub}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -28,6 +29,10 @@
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Card}"/>
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="1.5,1.5,1.5,2.5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -62,7 +67,7 @@
 
     <Grid>
         <Border Style="{StaticResource Frame}">
-        <Grid x:Name="WindowContent" Margin="20,14,20,16">
+        <Grid x:Name="WindowContent" Margin="20,14,20,16" KeyboardNavigation.DirectionalNavigation="Contained">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -99,7 +104,7 @@
             <!-- Content Panels -->
             <Grid Grid.Row="2">
                 <!-- TAB 1: Display & VRR -->
-                <ScrollViewer x:Name="DisplayPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="DisplayPanel" Visibility="Collapsed" Focusable="False" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -111,7 +116,7 @@
                         <StackPanel Grid.Column="0">
                             <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
                                 <TextBlock Text="{DynamicResource Str_SecVrr}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
-                                <local:HelpTip Text="{DynamicResource Str_TipVrr}"/>
+                                <local:HelpTip x:Name="VrrHelp" Text="{DynamicResource Str_TipVrr}" TextMaxWidth="460"/>
                             </StackPanel>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
@@ -121,7 +126,7 @@
                                             <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
                                             <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
                                             <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
-                                            <RadioButton x:Name="VrrOff60" Content="{DynamicResource Str_VrrOff60}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="VrrOffLower" Visibility="Collapsed" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
                                         </UniformGrid>
                                     </Border>
                                     <DockPanel Margin="0,0,0,8">
@@ -204,7 +209,7 @@
                 </ScrollViewer>
 
                 <!-- TAB 0: Sleep & Power -->
-                <ScrollViewer x:Name="SleepPanel" Visibility="Visible" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="SleepPanel" Visibility="Visible" Focusable="False" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -232,9 +237,13 @@
                                             <RadioButton x:Name="Slp30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
+                                        <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}"
+                                                   FontSize="11.5" VerticalAlignment="Center"/>
+                                        <local:HelpTip x:Name="HibernateHelp" Text="{DynamicResource Str_TipHibernate}"/>
+                                    </StackPanel>
                                     <Border Style="{StaticResource SegBox}">
-                                        <UniformGrid Rows="1">
+                                        <UniformGrid x:Name="HibTimers" IsEnabled="False" Rows="1">
                                             <RadioButton x:Name="HibOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                             <RadioButton x:Name="Hib10" Content="{DynamicResource Str_M10}" Tag="600" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
                                             <RadioButton x:Name="Hib30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
@@ -245,7 +254,8 @@
                                     </Border>
                                     <TextBlock x:Name="TxtTimerCustom" Visibility="Collapsed" Foreground="{DynamicResource Accent}" FontSize="11" TextWrapping="Wrap" Margin="2,8,0,0"/>
                                     <StackPanel x:Name="PnlEnableHibernate" Visibility="Collapsed" Margin="0,10,0,0">
-                                        <TextBlock Text="{DynamicResource Str_HibDisabledHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="TxtHibernateSetup" Text="{DynamicResource Str_HibDisabledHint}"
+                                                   Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                         <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" HorizontalAlignment="Left"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -260,6 +270,9 @@
                                         <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}"
                                                    FontSize="11.5" TextWrapping="Wrap"/>
                                     </DockPanel>
+                                    <Button x:Name="BtnSleepStudy" Content="{DynamicResource Str_SleepStudyButton}"
+                                            Style="{StaticResource Flat}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                            IsEnabled="False" Click="BtnSleepStudy_Click"/>
                                     <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Border>
@@ -270,11 +283,15 @@
                             <TextBlock Text="{DynamicResource Str_SecPowerBtn}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="{DynamicResource Str_PowerBtnAction}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
+                                        <TextBlock Text="{DynamicResource Str_PowerBtnAction}" Foreground="{DynamicResource Sub}"
+                                                   FontSize="11.5" VerticalAlignment="Center"/>
+                                        <local:HelpTip x:Name="PowerButtonSleepHelp" Text="{DynamicResource Str_SleepWelcomeMessage}"/>
+                                    </StackPanel>
                                     <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
                                         <UniformGrid Rows="1">
                                             <RadioButton x:Name="BtnActSleep" Content="{DynamicResource Str_BtnSleep}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
-                                            <RadioButton x:Name="BtnActHib" Content="{DynamicResource Str_BtnHib}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
+                                            <RadioButton x:Name="BtnActHib" Content="{DynamicResource Str_BtnHib}" GroupName="btnAct" Style="{StaticResource Seg}" IsEnabled="False" Click="BtnPowerAction_Click"/>
                                         </UniformGrid>
                                     </Border>
                                     <DockPanel Margin="0,0,0,8">
@@ -291,7 +308,7 @@
                                             <local:HelpTip Text="{DynamicResource Str_TipRtcWake}"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <DockPanel Margin="0,0,0,8">
+                                    <DockPanel x:Name="PnlHybridSleep" Margin="0,0,0,8" Visibility="Collapsed">
                                         <CheckBox x:Name="ChkHybridSleep" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{DynamicResource Str_HybridSleep}" FontSize="12" VerticalAlignment="Center"/>
@@ -331,7 +348,7 @@
                 </ScrollViewer>
 
                 <!-- TAB 2: Ambilight -->
-                <ScrollViewer x:Name="Panel2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="Panel2" Visibility="Collapsed" Focusable="False" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -444,7 +461,7 @@
                 </ScrollViewer>
 
                 <!-- TAB 3: Input & System -->
-                <ScrollViewer x:Name="Panel3" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="Panel3" Visibility="Collapsed" Focusable="False" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition/>
@@ -552,7 +569,7 @@
             </Border>
         </Border>
         <Border x:Name="DialogOverlay" Style="{StaticResource WindowOutline}" Visibility="Collapsed" Background="#AA000000"
-                KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="DialogOverlay_KeyDown">
+                KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained" PreviewKeyDown="DialogOverlay_KeyDown">
             <Border Width="450" HorizontalAlignment="Center" VerticalAlignment="Center"
                     Padding="22" CornerRadius="18" BorderThickness="1"
                     Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}">
@@ -573,7 +590,7 @@
                     </Border>
                     <TextBlock x:Name="DialogTitle" Grid.Column="1" FontSize="17" FontWeight="SemiBold"
                                VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    <ScrollViewer Grid.Row="1" Grid.Column="1" MaxHeight="200"
+                    <ScrollViewer x:Name="DialogScroll" Grid.Row="1" Grid.Column="1" Focusable="False"
                                   VerticalScrollBarVisibility="Auto" Margin="0,6,0,20">
                         <TextBlock x:Name="DialogMessage" Foreground="{DynamicResource Fg}"
                                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -28,7 +29,9 @@ namespace ClawHub
         private SleepSettings _sleepLive = SleepEngine.Preset(SleepProfile.Portable);
         private List<WakeSourceItem> _wakeItems = new();
         private SystemSnapshot _powerStatus = new();
+        private SleepTelemetry _lastSleep = new();
         private ClawTweaksState _clawTweaks;
+        private uint _vrrLowerRefreshHz;
 
         public int TabCount => 4;
         private bool _operationRunning;
@@ -52,6 +55,7 @@ namespace ClawHub
 
             if (!_renderOnly)
             {
+                InitializeGamepadNavigation();
                 if (HidLeds.IsCurrentModelTested()) TxtAmbCompatibility.Visibility = Visibility.Collapsed;
                 _ambTimer.Tick += (_, _) => UpdateAmbilightPreview();
                 _sleepTelemetryTimer.Tick += (_, _) => RefreshSleepTelemetryIfVisible();
@@ -76,6 +80,24 @@ namespace ClawHub
             {
                 await AppRef.LogonChecks;
                 await RefreshStatusAsync();
+            });
+            await ShowSleepWelcomeAsync();
+        }
+
+        private async Task ShowSleepWelcomeAsync()
+        {
+            if (Cfg.SleepWelcomeSeen || AppRef.ExitRequested) return;
+
+            await ShowDialogAsync(Lang.S("SleepWelcomeTitle"), Lang.S("SleepWelcomeMessage"),
+                success: false, confirmation: false, acceptKey: "DialogGotIt", information: true,
+                messageMaxHeight: 320);
+            if (AppRef.ExitRequested) return;
+
+            await RunBusyAsync(() =>
+            {
+                Cfg.SleepWelcomeSeen = true;
+                Cfg.Save();
+                return Task.CompletedTask;
             });
         }
 
@@ -199,6 +221,7 @@ namespace ClawHub
                 _ => Lang.S("LangBtnAuto")
             };
             UpdateAmbilightColorButtons();
+            UpdateSleepHelp();
             if (!_renderOnly && IsLoaded && !IsBusy)
                 _ = RunBusyAsync(RefreshStatusAsync);
         }
@@ -245,20 +268,28 @@ namespace ClawHub
 
         public void SelectTab(int index)
         {
-            if (SleepPanel == null) return;
+            if (SleepPanel == null || index < 0 || index >= TabCount) return;
+            _currentTab = index;
             SleepPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
             DisplayPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
             Panel2.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
             Panel3.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
             RadioButton[] tabs = [NavTab0, NavTab1, NavTab2, NavTab3];
-            if (index >= 0 && index < tabs.Length && tabs[index] != null) tabs[index].IsChecked = true;
+            if (tabs[index] != null) tabs[index].IsChecked = true;
         }
 
         // ---- TAB 1: Display & VRR ----
         private static string FormatVrrRange(float min, float max) =>
             float.IsFinite(min) && float.IsFinite(max) && min > 0 && max >= min ? $"{min:0.##}–{max:0.##}" : "";
 
-        private void UpdateVrrLabels(DriverSnapshot snap, uint maxHz)
+        private static string FormatVSyncLimits(uint hz)
+        {
+            uint[] divisors = hz == 60 ? [1, 2] : [1, 2, 3, 4];
+            var limits = divisors.Where(divisor => hz % divisor == 0).Select(divisor => hz / divisor);
+            return Lang.F("VrrVSyncLimits", hz, string.Join(", ", limits));
+        }
+
+        private void UpdateVrrLabels(DriverSnapshot snap, uint maxHz, uint lowerHz)
         {
             string fullRange = snap.ControlLibOk ? FormatVrrRange(snap.MonMinHz, snap.MonMaxHz) : "";
             string activeRange = snap.ControlLibOk ? FormatVrrRange(snap.ActiveMinHz, snap.ActiveMaxHz) : "";
@@ -267,6 +298,17 @@ namespace ClawHub
             Vrr48.Content = fullRange.Length > 0 ? $"{Lang.S("VrrFull")} {fullRange}" : Lang.S("VrrFull");
             Vrr60.Content = stockRange.Length > 0 ? $"{Lang.S("VrrStock")} {stockRange}" : Lang.S("VrrStock");
             VrrOff.Content = maxHz > 0 ? $"{Lang.S("VrrOff")} ({maxHz})" : Lang.S("VrrOff");
+            _vrrLowerRefreshHz = lowerHz;
+            VrrOffLower.Content = $"{Lang.S("VrrOff")} ({lowerHz})";
+            VrrOffLower.Visibility = lowerHz > 0 ? Visibility.Visible : Visibility.Collapsed;
+            VrrOffLower.IsEnabled = snap.ControlLibOk && lowerHz > 0;
+
+            string help = Lang.S("TipVrr");
+            if (snap.ControlLibOk && maxHz > 0)
+                help += "\n" + FormatVSyncLimits(maxHz);
+            if (VrrOffLower.IsEnabled)
+                help += "\n" + FormatVSyncLimits(lowerHz);
+            VrrHelp.SetCurrentValue(HelpTip.TextProperty, help);
         }
 
         private async Task RefreshDisplayStatusAsync()
@@ -275,9 +317,8 @@ namespace ClawHub
             try
             {
                 var (snap, rates) = await Task.Run(() => (ArcSyncEngine.Query(), DisplayEngine.GetRefreshRates()));
-                var (hz, maxHz, has60) = rates;
-                bool off60Available = has60 && maxHz != 60;
-                UpdateVrrLabels(snap, maxHz);
+                var (hz, maxHz, lowerHz, has60) = rates;
+                UpdateVrrLabels(snap, maxHz, lowerHz);
                 string range = FormatVrrRange(snap.ActiveMinHz, snap.ActiveMaxHz);
                 string lfcStr = snap.LfcEnabled ? "On" : "Off";
                 if (!snap.ControlLibOk)
@@ -299,20 +340,17 @@ namespace ClawHub
                     if (snap.DetectedMode != VrrMode.Off && range.Length > 0)
                         TxtVrrStatus.Text += Lang.IsRu ? $" | Диапазон: {range} Гц" : $" | Range: {range} Hz";
                 }
-                bool want60 = Cfg.VrrExpectedMode == "off60";
-                var fallback = Cfg.VrrExpectedMode switch { "stock" => VrrMode.Stock, "off" or "off60" => VrrMode.Off, _ => VrrMode.Full };
-                var shownMode = snap.DetectedMode ?? fallback;
-                bool is60 = shownMode == VrrMode.Off && off60Available && (snap.ControlLibOk ? hz == 60 : want60);
+                var shownMode = snap.DetectedMode ?? Cfg.ExpectedVrrMode;
+                uint shownHz = snap.ControlLibOk ? hz : Cfg.GetExpectedRefreshRate(maxHz, lowerHz, has60);
                 Vrr48.IsChecked = shownMode == VrrMode.Full;
                 Vrr60.IsChecked = shownMode == VrrMode.Stock;
-                VrrOff.IsChecked = shownMode == VrrMode.Off && !is60;
-                VrrOff60.IsChecked = is60;
+                VrrOff.IsChecked = shownMode == VrrMode.Off && maxHz > 0 && shownHz == maxHz;
+                VrrOffLower.IsChecked = shownMode == VrrMode.Off && lowerHz > 0 && shownHz == lowerHz;
                 ChkLfc.IsChecked = snap.D3dOk ? snap.LfcEnabled : Cfg.VrrExpectedLfc;
 
                 Vrr48.IsEnabled = snap.ControlLibOk;
                 Vrr60.IsEnabled = snap.ControlLibOk;
                 VrrOff.IsEnabled = snap.ControlLibOk;
-                VrrOff60.IsEnabled = snap.ControlLibOk && off60Available;
                 ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode != VrrMode.Off;
             }
             catch (Exception ex)
@@ -367,7 +405,8 @@ namespace ClawHub
         private async void VrrOption_Click(object sender, RoutedEventArgs e)
         {
             if (_loading || _renderOnly || IsBusy) return;
-            bool off60 = VrrOff60.IsChecked == true;
+            bool offLower = VrrOffLower.IsChecked == true;
+            uint requestedLowerHz = _vrrLowerRefreshHz;
             VrrMode mode = Vrr48.IsChecked == true ? VrrMode.Full
                 : Vrr60.IsChecked == true ? VrrMode.Stock
                 : VrrMode.Off;
@@ -377,12 +416,14 @@ namespace ClawHub
             {
                 var (ok, message) = await Task.Run(() =>
                 {
-                    var (_, maxHz, has60) = DisplayEngine.GetRefreshRates();
-                    return ArcSyncEngine.Apply(mode, lfc, off60 ? (has60 ? 60u : 0u) : maxHz);
+                    var (_, maxHz, lowerHz, _) = DisplayEngine.GetRefreshRates();
+                    if (offLower && (lowerHz == 0 || lowerHz != requestedLowerHz))
+                        return (false, Lang.S("VrrRefreshModesChanged"));
+                    return ArcSyncEngine.Apply(mode, lfc, offLower ? lowerHz : maxHz);
                 });
                 if (ok)
                 {
-                    Cfg.VrrExpectedMode = off60 ? "off60" : mode switch
+                    Cfg.VrrExpectedMode = offLower ? "off-low" : mode switch
                     {
                         VrrMode.Stock => "stock", VrrMode.Off => "off", _ => "full"
                     };
@@ -469,21 +510,18 @@ namespace ClawHub
             _loading = true;
             try
             {
-                var (cfg, snap, hibOn) = await Task.Run(() =>
+                var (cfg, snap, hibOn, hibMenu) = await Task.Run(() =>
                 {
                     var cfg = SleepEngine.LoadConfig();
-                    return (cfg, SleepEngine.Query(cfg), SleepEngine.IsHibernateEnabled());
+                    return (cfg, SleepEngine.Query(cfg), SleepEngine.IsHibernateEnabled(), SleepEngine.GetHibernateMenuState());
                 });
                 _sleepCfg = cfg;
                 RenderSleepTelemetry(snap.LastSleep);
+                UpdateHibernateControls(hibOn, hibMenu);
                 if (!snap.Ok) return false;
                 _sleepLive = snap.Live;
                 _powerStatus = snap;
                 _wakeItems = snap.WakeSources;
-
-                PnlEnableHibernate.Visibility = hibOn ? Visibility.Collapsed : Visibility.Visible;
-                Hib10.IsEnabled = Hib30.IsEnabled = Hib1h.IsEnabled = Hib2h.IsEnabled = Hib3h.IsEnabled = hibOn;
-                BtnActHib.IsEnabled = hibOn;
 
                 SyncTimerButtons();
 
@@ -505,6 +543,19 @@ namespace ClawHub
             }
             catch { return false; }
             finally { _loading = false; }
+        }
+
+        private void UpdateHibernateControls(bool enabled, HibernateMenuState menu)
+        {
+            PnlEnableHibernate.Visibility = enabled && menu == HibernateMenuState.Shown
+                ? Visibility.Collapsed : Visibility.Visible;
+            TxtHibernateSetup.Text = Lang.S(!enabled ? "HibDisabledHint" :
+                menu == HibernateMenuState.Blocked ? "HibernateMenuBlocked" : "HibernateMenuHint");
+            BtnEnableHibernate.Content = Lang.S(enabled ? "ShowHibernateMenu" : "EnableHib");
+            BtnEnableHibernate.Visibility = enabled && menu == HibernateMenuState.Blocked
+                ? Visibility.Collapsed : Visibility.Visible;
+            HibTimers.IsEnabled = enabled;
+            BtnActHib.IsEnabled = enabled;
         }
 
         private void UpdateSleepTelemetryTimer()
@@ -540,6 +591,9 @@ namespace ClawHub
 
         private void RenderSleepTelemetry(SleepTelemetry telemetry)
         {
+            _lastSleep = telemetry;
+            BtnSleepStudy.IsEnabled = telemetry.Available;
+            UpdateSleepHelp();
             if (telemetry.Available)
             {
                 double elapsed = telemetry.UninterruptedSec;
@@ -553,8 +607,8 @@ namespace ClawHub
                     hardware = $"{hardwareDuration} ({telemetry.HwDripsSec * 100.0 / elapsed:F1}%)";
                 }
                 TxtLastSleep.Text = Lang.IsRu
-                    ? $"Последний сон: {duration} | аппаратный сон {hardware} | переходов DRIPS: {telemetry.DripsTransitions}"
-                    : $"Last sleep: {duration} | hardware sleep {hardware} | DRIPS transitions: {telemetry.DripsTransitions}";
+                    ? $"Последний сон: {duration} | аппаратный сон {hardware}"
+                    : $"Last sleep: {duration} | hardware sleep {hardware}";
                 if (telemetry.SessionCount > 1)
                     TxtLastSleep.Text += Lang.IsRu ? $" | сессий Windows: {telemetry.SessionCount}"
                         : $" | Windows sessions: {telemetry.SessionCount}";
@@ -573,6 +627,87 @@ namespace ClawHub
                 if (!telemetry.WakeHistoryReadable)
                     TxtLastSleepAlert.Text += " " + Lang.S("WakeHistoryUnavailable");
             }
+        }
+
+        private void UpdateSleepHelp()
+        {
+            SleepStatisticsHelp.Text = Lang.S("TipLastSleep");
+            if (_lastSleep.Available)
+                SleepStatisticsHelp.Text += "\n\n" + Lang.F("SleepDripsCount", _lastSleep.DripsTransitions);
+        }
+
+        private async void BtnSleepStudy_Click(object sender, RoutedEventArgs e)
+        {
+            if (_renderOnly || IsBusy || !_lastSleep.Available) return;
+            SleepTelemetry telemetry = _lastSleep;
+            var period = SleepStudyPeriod.FromTelemetry(telemetry);
+            await RunBusyAsync(async () =>
+            {
+                var result = await Task.Run(() => SleepStudy.Analyze(period));
+                string message = result.Status switch
+                {
+                    SleepStudyStatus.Complete => FormatSleepStudy(result.Summary!, telemetry),
+                    SleepStudyStatus.NoDetails => FormatSleepStudy(new(period, [], null, null, false), telemetry),
+                    SleepStudyStatus.Cancelled => Lang.S("SleepStudyCancelled"),
+                    SleepStudyStatus.TimedOut => Lang.S("SleepStudyTimedOut"),
+                    _ => Lang.S("SleepStudyFailed")
+                };
+                await ShowDialogAsync(Lang.S("SleepStudyTitle"), message, false, confirmation: false,
+                    information: result.Status is SleepStudyStatus.Complete or SleepStudyStatus.NoDetails or SleepStudyStatus.Cancelled);
+            });
+        }
+
+        private static string FormatSleepStudy(SleepStudySummary summary, SleepTelemetry telemetry)
+        {
+            var culture = Lang.Culture;
+            var start = summary.Period.Start.ToLocalTime();
+            var end = summary.Period.End.ToLocalTime();
+            var lines = new List<string>
+            {
+                Lang.F("SleepStudyPeriod", start.ToString("g", culture),
+                    end.Date == start.Date ? end.ToString("t", culture) : end.ToString("g", culture))
+            };
+            if (double.IsFinite(telemetry.HwDripsSec))
+            {
+                long outsideTicks = TimeSpan.FromSeconds(Math.Max(0, telemetry.UninterruptedSec - telemetry.HwDripsSec)).Ticks;
+                lines.Add(Lang.F("SleepStudyOutside", FormatSleepActivityDuration(outsideTicks, culture)));
+            }
+            if (summary.DrainMwh is int mwh && summary.DrainPercent is double percent)
+                lines.Add(Lang.F("SleepStudyBattery", percent.ToString("0.##", culture), mwh.ToString(culture)));
+            lines.Add("");
+            if (summary.Activity.Length == 0)
+                lines.Add(Lang.S("SleepStudyNoDetails"));
+            else
+            {
+                lines.Add(Lang.S("SleepStudyActive"));
+                foreach (var item in summary.Activity)
+                {
+                    lines.Add(Lang.F("SleepStudyItem", SleepStudyName(item.Name), FormatSleepActivityDuration(item.Ticks, culture)));
+                    if (item.DetailName != null && item.DetailTicks > 0)
+                        lines.Add(Lang.F("SleepStudyDetail", SleepStudyName(item.DetailName),
+                            FormatSleepActivityDuration(item.DetailTicks, culture)));
+                }
+            }
+            if (summary.Partial) lines.Add("\n" + Lang.S("SleepStudyPartial"));
+            return string.Join("\n", lines);
+        }
+
+        private static string FormatSleepActivityDuration(long ticks, CultureInfo culture)
+        {
+            double seconds = TimeSpan.FromTicks(ticks).TotalSeconds;
+            if (seconds >= 60) return FormatDuration((int)Math.Round(seconds));
+            if (seconds is > 0 and < 0.05) return Lang.S("LessThanTenthSecond");
+            return seconds.ToString("0.#", culture) + (Lang.IsRu ? " с" : "s");
+        }
+
+        private static string SleepStudyName(string name)
+        {
+            if (name.Contains("NVM Express", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudyNvme");
+            if (name.Contains("PCI Express Root", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudyPcie");
+            if (name == "Low Power Phase") return Lang.S("SleepStudyPowerPhase");
+            if (name.Contains("Integrated Sensor Solution", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudySensors");
+            int acpiPath = name.IndexOf(@" (\_", StringComparison.Ordinal);
+            return acpiPath >= 0 ? name[..acpiPath] : name;
         }
 
         private void SyncTimerButtons()
@@ -594,6 +729,7 @@ namespace ClawHub
                 : networkPolicy != null ? Lang.S("WindowsPolicy") : network == 2 ? Lang.S("WindowsManaged") : null;
             ChkRtcWake.IsChecked = wakes switch { 0 => false, 1 => true, _ => null };
             ChkRtcWake.ToolTip = wakes == 2 ? Lang.S("ImportantTimers") : null;
+            PnlHybridSleep.Visibility = _powerStatus.SupportsHybridSleep ? Visibility.Visible : Visibility.Collapsed;
             ChkHybridSleep.IsEnabled = _powerStatus.SupportsHybridSleep && BtnActHib.IsEnabled;
             ChkHybridSleep.IsChecked = ChkHybridSleep.IsEnabled && hybrid != 0;
             ChkHybridSleep.ToolTip = ChkHybridSleep.IsEnabled ? null : Lang.S("PowerUnavailable");
@@ -708,12 +844,37 @@ namespace ClawHub
             });
         }
 
-        private async void BtnEnableHibernate_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
+        private static string HibernateDiskSpace()
         {
-            var (ok, err) = await Task.Run(SleepEngine.EnableHibernateElevated);
-            if (!ok) await ShowResultAsync((false, err ?? "Error"));
-            await RefreshSleepStatusAsync();
-        });
+            try
+            {
+                var drive = new DriveInfo(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!);
+                double gib = drive.AvailableFreeSpace / (1024d * 1024 * 1024);
+                return Lang.F("HibernateDiskFree", drive.Name.TrimEnd('\\'), gib);
+            }
+            catch (IOException) { return Lang.S("HibernateDiskUnknown"); }
+            catch (UnauthorizedAccessException) { return Lang.S("HibernateDiskUnknown"); }
+        }
+
+        private async void BtnEnableHibernate_Click(object sender, RoutedEventArgs e)
+        {
+            if (IsBusy || _loading) return;
+            bool menuOnly = BtnActHib.IsEnabled;
+            string message = menuOnly
+                ? Lang.S("HibernateUseHint") + "\n\n" + Lang.S("HibernateMenuConfirm")
+                : Lang.F("HibernateEnableConfirm", HibernateDiskSpace(), Lang.S("HibernateUseHint"));
+            if (!await ShowDialogAsync(Lang.S(menuOnly ? "HibernateMenuTitle" : "HibernateEnableTitle"),
+                message, success: false, confirmation: true,
+                acceptKey: menuOnly ? "HibernateMenuAccept" : "EnableHib", information: true,
+                messageMaxHeight: 320)) return;
+
+            await RunBusyAsync(async () =>
+            {
+                var (ok, err) = await Task.Run(() => SleepEngine.SetUpHibernateElevated(menuOnly));
+                if (!ok) await ShowResultAsync((false, err ?? "Error"));
+                await RefreshSleepStatusAsync();
+            });
+        }
 
         private async void BtnWakeDisable_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
         {
@@ -963,7 +1124,8 @@ namespace ClawHub
 
         internal void DismissDialogForExit() => _dialogResponse?.TrySetResult(false);
 
-        private async Task<bool> ShowDialogAsync(string title, string message, bool success, bool confirmation, string? acceptKey = null)
+        private async Task<bool> ShowDialogAsync(string title, string message, bool success, bool confirmation,
+            string? acceptKey = null, bool information = false, double messageMaxHeight = 200)
         {
             if (AppRef.ExitRequested) return false;
             var response = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -974,13 +1136,15 @@ namespace ClawHub
             WindowContent.IsEnabled = false;
             DialogTitle.Text = title;
             DialogMessage.Text = message;
-            DialogGlyph.Text = success ? "✓" : "!";
-            string brush = success ? "Ok" : "Danger";
+            DialogScroll.MaxHeight = messageMaxHeight;
+            DialogGlyph.Text = information ? "i" : success ? "✓" : "!";
+            string brush = information ? "Accent" : success ? "Ok" : "Danger";
             DialogGlyph.SetResourceReference(TextBlock.ForegroundProperty, brush);
             DialogIcon.SetResourceReference(Border.BorderBrushProperty, brush);
             DialogAccept.Content = Lang.S(acceptKey ?? (confirmation ? "DialogReset" : "DialogOk"));
             DialogCancel.Visibility = confirmation ? Visibility.Visible : Visibility.Collapsed;
             DialogOverlay.Visibility = Visibility.Visible;
+            DialogScroll.ScrollToTop();
             (confirmation ? DialogCancel : DialogAccept).Focus();
             try
             {

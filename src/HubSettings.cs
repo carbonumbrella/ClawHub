@@ -25,8 +25,23 @@ namespace ClawHub
         public string VrrExpectedMode { get; set; } = "full";
         public bool VrrExpectedLfc { get; set; } = true;
 
+        internal VrrMode ExpectedVrrMode => VrrExpectedMode switch
+        {
+            "stock" => VrrMode.Stock,
+            "off" or "off-low" or "off60" => VrrMode.Off,
+            _ => VrrMode.Full
+        };
+
+        internal uint GetExpectedRefreshRate(uint max, uint lower, bool has60) => VrrExpectedMode switch
+        {
+            "off-low" when lower > 0 => lower,
+            "off60" when has60 => 60,
+            _ => max
+        };
+
         // Sleep
         public bool SleepCheckOnLogon { get; set; } = true;
+        public bool SleepWelcomeSeen { get; set; }
 
         // Input (kbdhaptic)
         public bool HapticsEnabled { get; set; } = false;
