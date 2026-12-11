@@ -99,17 +99,19 @@
   </Style>
 
   <Style x:Key="Close" TargetType="Button">
-    <Setter Property="Width" Value="30"/>
-    <Setter Property="Height" Value="30"/>
+    <Setter Property="Width" Value="44"/>
+    <Setter Property="Height" Value="44"/>
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="B" CornerRadius="15" Background="{DynamicResource Ghost}" BorderThickness="1.5" BorderBrush="Transparent">
-            <TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Fg}"/>
-          </Border>
+          <Grid Background="Transparent">
+            <Border x:Name="B" Width="30" Height="30" CornerRadius="15" Background="{DynamicResource Ghost}" BorderThickness="1.5" BorderBrush="Transparent">
+              <TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Fg}"/>
+            </Border>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>

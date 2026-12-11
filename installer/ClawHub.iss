@@ -35,6 +35,8 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
+ru.HelperFailed=Не удалось выполнить команду ClawHub %1 (код %2). Проверьте установку .NET 10 Desktop Runtime и повторите попытку.
+en.HelperFailed=ClawHub command %1 failed (code %2). Check the .NET 10 Desktop Runtime installation and try again.
 ru.AppComments=Единый центр настроек экрана, сна, подсветки и ввода для MSI Claw
 ru.TaskAutostart=Запускать ClawHub при входе в Windows (в трее)
 ru.TaskGroupExtra=Дополнительно:
@@ -80,14 +82,12 @@ Name: "{autoprograms}\{cm:UninstallShortcut}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Parameters: "--set-autostart on"; Tasks: autostart; Flags: runhidden waituntilterminated
-Filename: "{app}\{#AppExe}"; Parameters: "--set-autostart off"; Tasks: not autostart; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "{cm:RunOpen}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "--quit"; RunOnceId: "QuitApp"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Parameters: "--set-autostart off"; RunOnceId: "RemoveTask"; Flags: runhidden waituntilterminated
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like '{app}\*' } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Milliseconds 300"""; RunOnceId: "KillApp"; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -eq '{app}\{#AppExe}' } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }; Start-Sleep -Milliseconds 300"""; RunOnceId: "KillApp"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}"
@@ -405,19 +405,59 @@ begin
   end;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function SetProcessEnv(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := SetProcessEnv('DOTNET_DISABLE_GUI_ERRORS', '1');
+end;
+
+function RunHubCommand(const ExePath, Args: String): String;
 var
-  Code: Integer;
+  Code, Attempt: Integer;
+  Previous: String;
+begin
+  // A hidden apphost error dialog would block the installer indefinitely.
+  Previous := GetEnv('DOTNET_DISABLE_GUI_ERRORS');
+  if not SetProcessEnv('DOTNET_DISABLE_GUI_ERRORS', '1') then
+    RaiseException(SysErrorMessage(DLLGetLastError));
+  try
+    for Attempt := 1 to 2 do
+    begin
+      Code := -1;
+      if Exec(ExePath, Args, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+      begin
+        Log('ClawHub ' + Args + ' completed successfully');
+        Result := '';
+        Exit;
+      end;
+      Result := FmtMessage(CustomMessage('HelperFailed'), [Args, IntToStr(Code)]);
+      Log(Result);
+      if Attempt = 1 then Sleep(1000);
+    end;
+  finally
+    SetProcessEnv('DOTNET_DISABLE_GUI_ERRORS', Previous);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   ExtractTemporaryFile('{#AppExe}');
   if RuntimeInstalled then
-    Exec(ExpandConstant('{tmp}\{#AppExe}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Result := RunHubCommand(ExpandConstant('{tmp}\{#AppExe}'), '--quit');
   Sleep(400);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Args, Failure: String;
 begin
-  if (CurStep = ssPostInstall) and RemoveLegacyOnInstall then
-    RemoveLegacyApps;
+  if CurStep <> ssPostInstall then Exit;
+  if RemoveLegacyOnInstall then RemoveLegacyApps;
+  if WizardIsTaskSelected('autostart') then Args := '--set-autostart on'
+  else Args := '--set-autostart off';
+  Failure := RunHubCommand(ExpandConstant('{app}\{#AppExe}'), Args);
+  if Failure <> '' then RaiseException(Failure);
 end;

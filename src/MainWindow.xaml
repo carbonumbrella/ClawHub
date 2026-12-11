@@ -121,13 +121,20 @@
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock x:Name="TxtVrrStatus" Text="..." Foreground="{DynamicResource Fg}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
-                                        <UniformGrid Rows="1">
-                                            <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
-                                            <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
-                                            <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
-                                            <RadioButton x:Name="VrrOffLower" Visibility="Collapsed" GroupName="vrr" Style="{StaticResource Seg}" FontSize="11" Padding="2,0" Click="VrrOption_Click"/>
-                                        </UniformGrid>
+                                    <Border Style="{StaticResource SegBox}" Margin="-2,0,-2,10" Padding="1,2">
+                                        <WrapPanel HorizontalAlignment="Center">
+                                            <WrapPanel.Resources>
+                                                <Style TargetType="RadioButton" BasedOn="{StaticResource Seg}">
+                                                    <Setter Property="FontSize" Value="11"/>
+                                                    <Setter Property="Padding" Value="8,0"/>
+                                                    <Setter Property="Margin" Value="0.5,0"/>
+                                                </Style>
+                                            </WrapPanel.Resources>
+                                            <RadioButton x:Name="Vrr48" Content="{DynamicResource Str_VrrFull}" GroupName="vrr" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="Vrr60" Content="{DynamicResource Str_VrrStock}" GroupName="vrr" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="VrrOff" Content="{DynamicResource Str_VrrOff}" GroupName="vrr" Click="VrrOption_Click"/>
+                                            <RadioButton x:Name="VrrOffLower" Visibility="Collapsed" GroupName="vrr" Click="VrrOption_Click"/>
+                                        </WrapPanel>
                                     </Border>
                                     <DockPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="ChkLfc" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="VrrOption_Click"/>
@@ -209,6 +216,7 @@
                 </ScrollViewer>
 
                 <!-- TAB 0: Sleep & Power -->
+                <Grid x:Name="SleepPage" Visibility="Visible">
                 <ScrollViewer x:Name="SleepPanel" Visibility="Visible" Focusable="False" VerticalScrollBarVisibility="Auto">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -262,7 +270,7 @@
                             </Border>
 
                             <TextBlock Text="{DynamicResource Str_SecWakeLog}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12">
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <DockPanel>
                                         <local:HelpTip x:Name="SleepStatisticsHelp" DockPanel.Dock="Right" VerticalAlignment="Top"
@@ -276,10 +284,27 @@
                                     <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Border>
+
+                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
+                                <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
+                                <local:HelpTip Text="{DynamicResource Str_TipWakeSrc}"/>
+                            </StackPanel>
+                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
                         </StackPanel>
 
                         <!-- Right column -->
-                        <StackPanel Grid.Column="2">
+                        <DockPanel Grid.Column="2" LastChildFill="True">
+                            <Button x:Name="BtnSleepReset" DockPanel.Dock="Bottom" Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Right" Margin="0,0,0,12"/>
+                        <StackPanel>
                             <TextBlock Text="{DynamicResource Str_SecPowerBtn}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
@@ -328,24 +353,35 @@
                                 </StackPanel>
                             </Border>
 
-                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
-                                <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
-                                <local:HelpTip Text="{DynamicResource Str_TipWakeSrc}"/>
-                            </StackPanel>
                             <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Margin="0,0,8,0"/>
-                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click"/>
+                                    <StackPanel Margin="2,0,0,0">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <TextBlock x:Name="AdaptiveTitle" Text="{DynamicResource Str_AdaptiveTitle}" Foreground="{DynamicResource Sub}" FontSize="11.5" VerticalAlignment="Center"/>
+                                            <local:HelpTip x:Name="AdaptiveHelp" Text="{DynamicResource Str_AdaptiveHelp}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="AdaptiveStatus" Text="{DynamicResource Str_AdaptiveUnavailable}" TextWrapping="Wrap" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource Sub}"/>
+                                        <StackPanel x:Name="AdaptiveNumbers" IsEnabled="False" Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Button Content="−" Tag="percent:-1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
+                                            <TextBlock x:Name="AdaptivePercent" Text="—" MinWidth="34" TextAlignment="Center" VerticalAlignment="Center"/>
+                                            <Button Content="+" Tag="percent:1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
+                                            <TextBlock x:Name="AdaptivePercentLabel" Text="{DynamicResource Str_AdaptivePercentLabel}" VerticalAlignment="Center" Margin="6,0,8,0"/>
+                                            <Button Content="−" Tag="hours:-1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
+                                            <TextBlock x:Name="AdaptiveHours" Text="—" MinWidth="34" TextAlignment="Center" VerticalAlignment="Center"/>
+                                            <Button Content="+" Tag="hours:1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
+                                            <TextBlock x:Name="AdaptiveHoursLabel" Text="{DynamicResource Str_AdaptiveHoursLabel}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="AdaptiveApply" Content="{DynamicResource Str_AdaptiveApply}" IsEnabled="False" Style="{StaticResource Flat}" Click="AdaptiveApply_Click"/>
+                                            <Button x:Name="AdaptiveRestore" Content="{DynamicResource Str_AdaptiveRestore}" IsEnabled="False" Style="{StaticResource Flat}" Click="AdaptiveRestore_Click" Margin="6,0,0,0"/>
+                                        </StackPanel>
                                     </StackPanel>
-                                </StackPanel>
                             </Border>
 
-                            <Button x:Name="BtnSleepReset" Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Left"/>
                         </StackPanel>
+                        </DockPanel>
                     </Grid>
                 </ScrollViewer>
+                </Grid>
 
                 <!-- TAB 2: Ambilight -->
                 <ScrollViewer x:Name="Panel2" Visibility="Collapsed" Focusable="False" VerticalScrollBarVisibility="Auto">

@@ -56,6 +56,11 @@ namespace ClawHub
             if (!_renderOnly)
             {
                 InitializeGamepadNavigation();
+                Activated += async (_, _) =>
+                {
+                    if (IsLoaded && !IsBusy && !_loading && SleepPanel.IsVisible)
+                        await RefreshAdaptiveAsync(SleepEngine.IsHibernateEnabled());
+                };
                 if (HidLeds.IsCurrentModelTested()) TxtAmbCompatibility.Visibility = Visibility.Collapsed;
                 _ambTimer.Tick += (_, _) => UpdateAmbilightPreview();
                 _sleepTelemetryTimer.Tick += (_, _) => RefreshSleepTelemetryIfVisible();
@@ -270,7 +275,7 @@ namespace ClawHub
         {
             if (SleepPanel == null || index < 0 || index >= TabCount) return;
             _currentTab = index;
-            SleepPanel.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+            SleepPage.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
             DisplayPanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
             Panel2.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
             Panel3.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
@@ -279,6 +284,8 @@ namespace ClawHub
         }
 
         // ---- TAB 1: Display & VRR ----
+        private (float MonitorMin, float MonitorMax, float Min, float Max)? _lastStockRange;
+
         private static string FormatVrrRange(float min, float max) =>
             float.IsFinite(min) && float.IsFinite(max) && min > 0 && max >= min ? $"{min:0.##}–{max:0.##}" : "";
 
@@ -294,7 +301,17 @@ namespace ClawHub
             string fullRange = snap.ControlLibOk ? FormatVrrRange(snap.MonMinHz, snap.MonMaxHz) : "";
             string activeRange = snap.ControlLibOk ? FormatVrrRange(snap.ActiveMinHz, snap.ActiveMaxHz) : "";
             if (snap.DetectedMode == VrrMode.Full && activeRange.Length > 0) fullRange = activeRange;
-            string stockRange = snap.DetectedMode == VrrMode.Stock ? activeRange : "";
+            string stockRange = "";
+            if (snap.ControlLibOk)
+            {
+                if (snap.DetectedMode == VrrMode.Stock && activeRange.Length > 0)
+                    _lastStockRange = (snap.MonMinHz, snap.MonMaxHz, snap.ActiveMinHz, snap.ActiveMaxHz);
+
+                if (_lastStockRange is { } stock && stock.MonitorMin == snap.MonMinHz && stock.MonitorMax == snap.MonMaxHz)
+                    stockRange = FormatVrrRange(stock.Min, stock.Max);
+                else if (snap.MonMinHz > 0 && snap.MonMaxHz >= snap.MonMinHz)
+                    stockRange = FormatVrrRange(Math.Max(snap.MonMinHz, snap.MonMaxHz / 2), snap.MonMaxHz);
+            }
             Vrr48.Content = fullRange.Length > 0 ? $"{Lang.S("VrrFull")} {fullRange}" : Lang.S("VrrFull");
             Vrr60.Content = stockRange.Length > 0 ? $"{Lang.S("VrrStock")} {stockRange}" : Lang.S("VrrStock");
             VrrOff.Content = maxHz > 0 ? $"{Lang.S("VrrOff")} ({maxHz})" : Lang.S("VrrOff");
@@ -518,6 +535,7 @@ namespace ClawHub
                 _sleepCfg = cfg;
                 RenderSleepTelemetry(snap.LastSleep);
                 UpdateHibernateControls(hibOn, hibMenu);
+                await RefreshAdaptiveAsync(hibOn);
                 if (!snap.Ok) return false;
                 _sleepLive = snap.Live;
                 _powerStatus = snap;
@@ -612,6 +630,20 @@ namespace ClawHub
                 if (telemetry.SessionCount > 1)
                     TxtLastSleep.Text += Lang.IsRu ? $" | сессий Windows: {telemetry.SessionCount}"
                         : $" | Windows sessions: {telemetry.SessionCount}";
+                if (telemetry.HibernateAt is DateTime hibernateAt)
+                {
+                    string key = telemetry.HibernateReason switch
+                    {
+                        13 => "HibBudget", 6 => "HibTimerReason", 2 => "HibBattery", 4 => "HibApi",
+                        0 => "HibButton", _ => "HibUnknown"
+                    };
+                    TxtLastSleep.Text += "\n" + Lang.F("HibTransition", hibernateAt, Lang.S(key));
+                    if (telemetry.ResumedAt is DateTime resumed)
+                        TxtLastSleep.Text += "\n" + Lang.F("HibDuration", FormatDuration(Math.Max(1,
+                            (int)(resumed.ToUniversalTime() - hibernateAt.ToUniversalTime()).TotalSeconds)));
+                    if (telemetry.StartCharge is double start && telemetry.EndCharge is double end)
+                        TxtLastSleep.Text += "\n" + Lang.F("HibCharge", start, end);
+                }
             }
             else TxtLastSleep.Text = Lang.S("NoSleepLog");
 
@@ -784,6 +816,86 @@ namespace ClawHub
             await RefreshSleepStatusAsync();
         });
 
+        private SleepEngine.AdaptiveValues? _adaptive;
+        private int _percent, _hours;
+        private int _adaptiveRevision;
+
+        private async Task RefreshAdaptiveAsync(bool enabled)
+        {
+            int revision = ++_adaptiveRevision;
+            try
+            {
+                var (live, backup) = await Task.Run(() =>
+                {
+                    var values = SleepEngine.ReadAdaptive();
+                    return (values, SleepEngine.HasAdaptiveBackup(values.Scheme));
+                });
+                if (revision != _adaptiveRevision) return;
+                if (_adaptive != live || !enabled)
+                {
+                    _adaptive = live;
+                    _percent = live.Percent;
+                    _hours = live.Seconds / 3600;
+                    _customInterval = live.Seconds % 3600 != 0;
+                }
+                AdaptiveStatus.Visibility = Visibility.Collapsed;
+                AdaptiveNumbers.IsEnabled = enabled;
+                AdaptiveRestore.IsEnabled = enabled && backup;
+                UpdateAdaptiveControls();
+            }
+            catch
+            {
+                if (revision != _adaptiveRevision) return;
+                _adaptive = null;
+                AdaptivePercent.Text = AdaptiveHours.Text = "—";
+                AdaptiveStatus.Text = Lang.S("AdaptiveUnavailable");
+                AdaptiveStatus.Visibility = Visibility.Visible;
+                AdaptiveApply.IsEnabled = AdaptiveRestore.IsEnabled = AdaptiveNumbers.IsEnabled = false;
+            }
+        }
+
+        private bool _customInterval;
+        private void UpdateAdaptiveControls()
+        {
+            if (_adaptive == null) return;
+            AdaptiveStatus.Text = Lang.S("AdaptiveRange");
+            AdaptiveStatus.Visibility = _customInterval || _hours is < 1 or > 24 || _percent is < 1 or > 100
+                ? Visibility.Visible : Visibility.Collapsed;
+            AdaptivePercent.Text = _percent.ToString();
+            AdaptiveHours.Text = _customInterval
+                ? (_adaptive.Seconds / 3600.0).ToString("0.####", Lang.Culture) : _hours.ToString();
+            AdaptiveApply.IsEnabled = AdaptiveNumbers.IsEnabled && !_customInterval &&
+                _percent is >= 1 and <= 100 && _hours is >= 1 and <= 24 &&
+                (_percent != _adaptive.Percent || _hours * 3600 != _adaptive.Seconds);
+        }
+
+        private void AdaptiveStep_Click(object sender, RoutedEventArgs e)
+        {
+            if (_adaptive == null || sender is not Button { Tag: string tag }) return;
+            int step = tag.EndsWith(":-1") ? -1 : 1;
+            if (tag.StartsWith("percent:")) _percent = Math.Clamp(_percent + step, 1, 100);
+            else
+            {
+                _hours = Math.Clamp(_hours + (_customInterval && step < 0 ? 0 : step), 1, 24);
+                _customInterval = false;
+            }
+            UpdateAdaptiveControls();
+        }
+
+        private async void AdaptiveApply_Click(object sender, RoutedEventArgs e) => await SetAdaptiveAsync(false);
+        private async void AdaptiveRestore_Click(object sender, RoutedEventArgs e) => await SetAdaptiveAsync(true);
+
+        private Task SetAdaptiveAsync(bool restore) => RunBusyAsync(async () =>
+        {
+            if (_adaptive is not { } expected) return;
+            ++_adaptiveRevision;
+            int percent = _percent, hours = _hours;
+            var result = await Task.Run(() => SleepEngine.ChangeAdaptive(expected, percent, hours, restore));
+            if (result.Ok) _adaptive = null;
+            else await ShowResultAsync((false, result.Error ?? Lang.S("AdaptiveFailed")));
+            await RefreshSleepStatusAsync();
+        });
+
         private async void SleepTimer_Click(object sender, RoutedEventArgs e)
         {
             if (IsBusy || _loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
@@ -931,6 +1043,7 @@ namespace ClawHub
                     return;
                 }
 
+                _adaptive = null;
                 Cfg.SleepCheckOnLogon = false;
                 _loading = true;
                 ChkSleepCheckLogon.IsChecked = false;

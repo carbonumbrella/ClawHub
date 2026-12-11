@@ -95,6 +95,10 @@ namespace ClawHub
     public sealed class SleepTelemetry
     {
         public bool Available { get; set; }
+        public DateTime? HibernateAt { get; set; }
+        public DateTime? ResumedAt { get; set; }
+        public double? StartCharge, EndCharge;
+        public int? HibernateReason { get; set; }
         public DateTime Timestamp { get; set; }
         public bool WakeHistoryReadable { get; set; } = true;
         public DateTime? StartedAt { get; set; }
@@ -129,6 +133,132 @@ namespace ClawHub
 
     static class SleepEngine
     {
+        const string BudgetGuid = "9fe527be-1b70-48da-930d-7bcf17b44990";
+        const string IntervalGuid = "61f45dfe-1919-4180-bb46-8cc70e0b38f1";
+        static string AdaptiveBackup => Path.Combine(HubSettings.Dir, "adaptive-hibernate-backup.json");
+        internal record AdaptiveValues(string Scheme, int Percent, int Seconds);
+
+        static Dictionary<string, AdaptiveValues> LoadBackups(bool archiveDamage = false)
+        {
+            var valid = new Dictionary<string, AdaptiveValues>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(AdaptiveBackup)) return valid;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(AdaptiveBackup));
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) throw new System.Text.Json.JsonException();
+                bool damaged = false;
+                foreach (var entry in doc.RootElement.EnumerateObject())
+                {
+                    var v = entry.Value;
+                    if (Guid.TryParse(entry.Name, out var id) && v.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        v.TryGetProperty("Scheme", out var key) && Guid.TryParse(key.ToString(), out var stored) && stored == id &&
+                        v.TryGetProperty("Percent", out var pct) && pct.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                        pct.TryGetInt32(out int percent) && percent is >= 0 and <= 100 &&
+                        v.TryGetProperty("Seconds", out var sec) && sec.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                        sec.TryGetInt32(out int seconds) && seconds >= 0)
+                        valid[id.ToString()] = new(id.ToString(), percent, seconds);
+                    else damaged = true;
+                }
+                if (damaged) ArchiveInvalidBackup();
+            }
+            catch (System.Text.Json.JsonException) { ArchiveInvalidBackup(); }
+            return valid;
+
+            void ArchiveInvalidBackup()
+            {
+                if (!archiveDamage) return;
+                string archive = AdaptiveBackup + ".damaged";
+                File.Copy(AdaptiveBackup, File.Exists(archive) ? archive + "." + Guid.NewGuid() : archive);
+            }
+        }
+
+        internal static bool HasAdaptiveBackup(string scheme) => LoadBackups().ContainsKey(scheme);
+
+        static void SaveBackups(Dictionary<string, AdaptiveValues> backups)
+        {
+            Directory.CreateDirectory(HubSettings.Dir);
+            string tmp = AdaptiveBackup + "." + Guid.NewGuid() + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(backups));
+                File.Move(tmp, AdaptiveBackup, true);
+            }
+            finally { File.Delete(tmp); }
+        }
+
+        static string ActiveScheme() => Guid.Parse(Regex.Match(RunPowerCfg("/getactivescheme"),
+            @"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}").Value).ToString();
+
+        internal static AdaptiveValues ReadAdaptive()
+        {
+            string scheme = ActiveScheme();
+            return ReadScheme(scheme);
+        }
+
+        static AdaptiveValues ReadScheme(string scheme)
+        {
+            string text = RunPowerCfg($"/qh {scheme} SUB_PRESENCE");
+            if (!TryReadAcDc(text, BudgetGuid, out _, out int percent) || !TryReadAcDc(text, IntervalGuid, out _, out int seconds) || seconds < 0 || percent is < 0 or > 100)
+                throw new InvalidOperationException("Adaptive hibernate settings unavailable");
+            return new AdaptiveValues(scheme, percent, seconds);
+        }
+
+        internal static (bool Ok, string? Error) ChangeAdaptive(AdaptiveValues expected, int percent, int hours, bool restore)
+        {
+            try
+            {
+                if (!IsHibernateEnabled()) return (false, Lang.S("HibDisabledHint"));
+                var current = ReadAdaptive();
+                if (current != expected) return (false, Lang.S("AdaptiveChanged"));
+                var backups = LoadBackups(archiveDamage: true);
+                AdaptiveValues target;
+                if (restore)
+                {
+                    if (!backups.TryGetValue(current.Scheme, out var saved)) return (false, Lang.S("AdaptiveMissing"));
+                    target = saved;
+                }
+                else
+                {
+                    if (percent is < 1 or > 100 || hours is < 1 or > 24) return (false, Lang.S("AdaptiveRange"));
+                    target = new(current.Scheme, percent, hours * 3600);
+                }
+                if (target == current) return (true, null);
+                if (backups.TryAdd(current.Scheme, current)) SaveBackups(backups);
+
+                var undo = new Stack<string>();
+                void Set(string key, int value, int original)
+                {
+                    if (value == original) return;
+                    string command = $"/setdcvalueindex {current.Scheme} SUB_PRESENCE {key}";
+                    RunPowerCfg($"{command} {value}");
+                    undo.Push($"{command} {original}");
+                }
+                try
+                {
+                    Set(BudgetGuid, target.Percent, current.Percent);
+                    Set(IntervalGuid, target.Seconds, current.Seconds);
+                    if (ActiveScheme() != current.Scheme) throw new InvalidOperationException();
+                    RunPowerCfg($"/setactive {current.Scheme}");
+                    if (ReadAdaptive() != target) throw new InvalidOperationException();
+                    return (true, null);
+                }
+                catch
+                {
+                    bool ok = true;
+                    foreach (string command in undo)
+                        try { RunPowerCfg(command); } catch { ok = false; }
+                    try
+                    {
+                        if (ActiveScheme() == current.Scheme) RunPowerCfg($"/setactive {current.Scheme}");
+                        ok &= ReadScheme(current.Scheme) == current;
+                    }
+                    catch { ok = false; }
+                    return (false, Lang.S(ok ? "AdaptiveFailed" : "AdaptiveRollback"));
+                }
+            }
+            catch (Exception) { return (false, Lang.S("AdaptiveUnavailable")); }
+        }
+
         private const string HibernateMenuKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
         private const string ExplorerPolicyKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\Explorer";
         private const string StartPolicyKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\PolicyManager\current\device\Start";
@@ -887,7 +1017,7 @@ namespace ClawHub
                 var query = new EventLogQuery(
                     "System",
                     PathType.LogName,
-                    "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=506 or EventID=507)]]")
+                    "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and (EventID=506 or EventID=507 or EventID=42)]]")
                 {
                     ReverseDirection = true
                 };
@@ -895,6 +1025,9 @@ namespace ClawHub
                 DateTime cutoff = DateTime.Now.AddHours(-24);
                 using var reader = new EventLogReader(query);
                 var episode = new StandbyEpisode(res);
+                DateTime? resume = null, hibernate = null;
+                string? resumeBoot = null;
+                int? cause = null;
                 while (true)
                 {
                     using var ev = reader.ReadEvent();
@@ -903,9 +1036,36 @@ namespace ClawHub
                     if (res.Available && !episode.CanExtend && ts < cutoff) break;
 
                     var map = ParseEventData(ev.ToXml());
+                    if (ev.Id == 42)
+                    {
+                        if (!res.Available)
+                        {
+                            hibernate = map.GetValueOrDefault("TargetState") == "5" &&
+                                map.GetValueOrDefault("EffectiveState", "5") == "5" ? ts : null;
+                            cause = int.TryParse(map.GetValueOrDefault("Reason"), out int code) ? code : null;
+                        }
+                        continue;
+                    }
                     var transition = StandbyTransition.FromEvent(ts, map);
+                    if (!res.Available && ev.Id == 507)
+                    {
+                        if (transition.Reason == 25)
+                        {
+                            resume = ts;
+                            resumeBoot = transition.BootId;
+                        }
+                        else if (transition.Reason == 20 && hibernate >= ts && resume > hibernate &&
+                            resumeBoot != null && resumeBoot == transition.BootId && TryGetSleepDuration(map, out _))
+                        {
+                            res.HibernateAt = hibernate;
+                            res.ResumedAt = resume;
+                            res.HibernateReason = cause;
+                        }
+                        else { resume = hibernate = null; }
+                    }
                     if (ev.Id == 506)
                     {
+                        if (!res.Available && transition.Reason != 20) resume = hibernate = null;
                         episode.TrackEntry(transition);
                         continue;
                     }
@@ -977,7 +1137,16 @@ namespace ClawHub
                 }
                 if (!hasSleep) return;
 
-                if (_oldestExit == null) result.Timestamp = exit.Timestamp;
+                double? Charge(string point) =>
+                    double.TryParse(data.GetValueOrDefault("SleepEnergyCapacityAt" + point), out double capacity) &&
+                    double.TryParse(data.GetValueOrDefault("SleepFullEnergyCapacityAt" + point), out double full) &&
+                    full > 0 && capacity >= 0 && capacity <= full ? 100 * capacity / full : null;
+                result.StartCharge = Charge("Start");
+                if (_oldestExit == null)
+                {
+                    result.Timestamp = exit.Timestamp;
+                    result.EndCharge = Charge("End");
+                }
                 _oldestExit = exit;
                 _matchingEntry = null;
                 result.StartedAt = null; // Next 506, if present, supplies this segment's start.
