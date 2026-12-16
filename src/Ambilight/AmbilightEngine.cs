@@ -26,11 +26,22 @@ namespace ClawHub
         public volatile AmbilightSettings Settings;
         public readonly float[] Current = new float[27];   // smoothed LED colors (for the UI preview)
         public volatile EngineStatus Status = EngineStatus.None;
-        public volatile bool DisplayOff;
+        private volatile bool _displayOff;
+        public bool DisplayOff
+        {
+            get => _displayOff;
+            set
+            {
+                if (_displayOff == value) return;
+                _displayOff = value;
+                _wake.Set();
+            }
+        }
 
         readonly HidLeds _leds = new();
         readonly Thread _thread;
         readonly ManualResetEventSlim _stop = new(false);
+        readonly AutoResetEvent _wake = new(false);
         readonly SessionSwitchEventHandler _sessionSwitch;
         volatile bool _run = true, _locked, _started;
         int _displayBrightness = 100;
@@ -70,24 +81,39 @@ namespace ClawHub
             using var cap = new Capture();
             float[]? targets = null;
             byte[]? lastSent = null; int lastBright = -1;
-            bool dark = false;
+            bool dark = false, captureOpen = false;
             LightMode? lastMode = null;
             var sw = Stopwatch.StartNew();
+            var idleSignals = new WaitHandle[] { _stop.WaitHandle, _wake };
             try
             {
                 while (_run)
                 {
                     var s = Settings;
                     bool battery = OnBattery;
-                    bool active = s.Enabled && !_locked && !DisplayOff && !(battery && s.OnBattery == BatteryPolicy.Off);
+                    bool screenPaused = DisplayOff;
+                    bool active = s.Enabled && !_locked && !screenPaused && !(battery && s.OnBattery == BatteryPolicy.Off);
                     if (!active)
                     {
-                        if (!dark) { _leds.Off(); dark = true; lastSent = null; Array.Clear(Current); }
+                        if (captureOpen)
+                        {
+                            cap.Dispose();
+                            captureOpen = false;
+                            targets = null;
+                        }
+                        if (!dark)
+                        {
+                            _leds.Off();
+                            _leds.Dispose();
+                            dark = true;
+                            lastSent = null;
+                            Array.Clear(Current);
+                        }
                         Status = !s.Enabled ? EngineStatus.Off
                             : _locked ? EngineStatus.PausedLocked
-                            : DisplayOff ? EngineStatus.PausedScreenOff
+                            : screenPaused ? EngineStatus.PausedScreenOff
                             : EngineStatus.OffOnBattery;
-                        _stop.Wait(300);
+                        WaitHandle.WaitAny(idleSignals, screenPaused ? Timeout.Infinite : 300);
                         continue;
                     }
                     dark = false;
@@ -106,6 +132,11 @@ namespace ClawHub
 
                     if (staticMode)
                     {
+                        if (captureOpen)
+                        {
+                            cap.Dispose();
+                            captureOpen = false;
+                        }
                         targets = StaticTargets(s);
                         if (buttonsOnly) Array.Clear(Current, 0, 24);
                     }
@@ -113,6 +144,7 @@ namespace ClawHub
                     {
                         try
                         {
+                            captureOpen = true;
                             float[]? grid = cap.Next(Math.Max(5, 1000 / fps));
                             if (grid != null) targets = ColorEngine.Targets(grid, cap.Width, cap.Height, s.Mode, s.Saturation, ScreenArea.Crop());
                             if (battery && s.OnBattery == BatteryPolicy.Eco) readyStatus = EngineStatus.EcoOnBattery;
@@ -121,7 +153,7 @@ namespace ClawHub
                         {
                             Status = EngineStatus.CaptureUnavailable;
                             AmbilightLog.Write("capture: " + e.Message);
-                            _stop.Wait(1000);
+                            WaitHandle.WaitAny(idleSignals, 1000);
                             continue;
                         }
                     }
@@ -170,7 +202,7 @@ namespace ClawHub
             }
             finally
             {
-                try { _leds.Off(); } catch { }
+                try { if (!dark) _leds.Off(); } catch { }
                 try { _leds.Dispose(); } catch { }
             }
         }

@@ -1,6 +1,6 @@
 # ClawHub
 
-Unified Windows 11 control hub for MSI Claw handhelds (designed for MSI Claw 8 AI+, Lunar Lake). Combines display tuning, Modern Standby sleep controls, screen-reactive Ambilight, and gamepad/haptic input helpers into a single lightweight WPF tray application.
+Unified Windows 11 control hub for MSI Claw handhelds (designed for MSI Claw 8 AI+, Lunar Lake). Combines display tuning, hibernation controls, screen-reactive Ambilight, and gamepad/haptic input helpers into a single lightweight WPF tray application.
 
 [Русская версия](README_RU.md)
 
@@ -13,9 +13,9 @@ Unified Windows 11 control hub for MSI Claw handhelds (designed for MSI Claw 8 A
 - **Auto-Rotate**: native WinRT `SimpleOrientationSensor` rotation respecting Windows rotation lock.
 
 ### 2. Sleep & Power
-- **Idle Timers (AC / Battery)**: sleep timeout (`Off / 5m / 10m / 30m`, synced with `VIDEOIDLE` for Modern Standby) and hibernate-after-sleep (`Off / 10m / 30m / 1h / 2h / 3h`), with one-click Windows hibernation enable if disabled.
-- **Last Sleep Telemetry**: `Kernel-Power 507` hardware DRIPS residency, transition count, and `Power-Troubleshooter 1` 24-hour wake alerts.
-- **Power Button & Protection**: Sleep / Hibernate button action, Network in standby, Wake timers, Hybrid sleep, logon check, and elevated disable/restore for armed wake devices and wake tasks.
+- **Direct Hibernation**: after confirmation, configures the power buttons and Windows power menu for hibernation and turns off idle sleep in the active power plan.
+- **Idle Timers (AC / Battery)**: independent timers for turning off the display and hibernating directly. The hibernation timer runs while ClawHub is active.
+- **Restore Power Settings**: restores the settings saved when enabling direct hibernation or resets the active plan's supported power settings to Windows defaults.
 
 ### 3. Ambilight
 - **DXGI Desktop Duplication + HID `0x0F`**: real-time 9-LED controller lighting (`Ambient`, `Vibrant`, `Static`, `Buttons ABXY`), `15 / 30 / 60 FPS`, display-synced or manual brightness, saturation, smoothness, battery policy (`Normal / Eco 10 FPS / Off on battery`), and live LED preview.

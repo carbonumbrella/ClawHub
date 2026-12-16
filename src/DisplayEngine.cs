@@ -6,6 +6,7 @@ using System.IO;
 using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -165,18 +166,29 @@ namespace ClawHub
             return null;
         }
 
+        private sealed record EdidBlocks(string? Block0, string? Block1)
+        {
+            public static readonly EdidBlocks Empty = new(null, null);
+        }
+
+        private sealed record EdidTarget(string EnumPath, string? Driver, byte[] Physical, string DriverVersion)
+        {
+            public string DeviceOverride => EnumPath + @"\EDID_OVERRIDE";
+            public string? DriverOverride => Driver == null ? null : $@"SYSTEM\CurrentControlSet\Control\Class\{Driver}\EDID_OVERRIDE";
+            public string EdidHash => Convert.ToHexString(SHA256.HashData(Physical));
+        }
+
         private sealed class EdidBackup
         {
             public int Version { get; set; }
             public string EnumPath { get; set; } = "";
             public string? Driver { get; set; }
-            public bool HadDeviceOverride { get; set; }
+            public string? EdidHash { get; set; }
+            public string? DriverVersion { get; set; }
             public string? DeviceBlock0 { get; set; }
             public string? DeviceBlock1 { get; set; }
-            public bool HadDriverOverride { get; set; }
             public string? DriverBlock0 { get; set; }
             public string? DriverBlock1 { get; set; }
-            // Legacy v1 fields (from fc43808)
             public string? OrigBlock0 { get; set; }
             public string? OrigBlock1 { get; set; }
         }
@@ -184,341 +196,258 @@ namespace ClawHub
         private static readonly string EdidBackupPath = Path.Combine(HubSettings.Dir, "edid-backup.json");
         private static readonly Regex ValidEnumPathRx = new(@"^SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_&.-]+\\Device Parameters$", RegexOptions.Compiled);
         private static readonly Regex ValidDriverRx = new(@"^\{4d36e96e-e325-11ce-bfc1-08002be10318\}\\[0-9]{4}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-        private static bool IsValidEdidBlock(string? b64)
-        {
-            if (string.IsNullOrEmpty(b64)) return true;
-            try
-            {
-                byte[] raw = Convert.FromBase64String(b64);
-                return raw.Length >= 128 && raw.Length % 128 == 0;
-            }
-            catch { return false; }
-        }
-
-        private static (bool Ok, EdidBackup? Backup, bool IsLegacyV1, string? Error) TryLoadBackup(string? expectedEnumPath)
-        {
-            if (!File.Exists(EdidBackupPath))
-                return (false, null, false, "EDID backup file not found; refusing to proceed.");
-
-            string json;
-            EdidBackup? backup;
-            bool hasOrigProp, hasHadDevProp, hasHadDrvProp;
-            try
-            {
-                json = File.ReadAllText(EdidBackupPath);
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                    return (false, null, false, "EDID backup file has invalid JSON structure.");
-                hasOrigProp = root.TryGetProperty("OrigBlock0", out _) || root.TryGetProperty("OrigBlock1", out _);
-                hasHadDevProp = root.TryGetProperty("HadDeviceOverride", out _);
-                hasHadDrvProp = root.TryGetProperty("HadDriverOverride", out _);
-                backup = JsonSerializer.Deserialize<EdidBackup>(json);
-            }
-            catch
-            {
-                return (false, null, false, "EDID backup file is corrupted; refusing to proceed.");
-            }
-
-            if (backup == null || !ValidEnumPathRx.IsMatch(backup.EnumPath) ||
-                (!string.IsNullOrEmpty(backup.Driver) && !ValidDriverRx.IsMatch(backup.Driver)))
-            {
-                return (false, null, false, "EDID backup file failed path validation.");
-            }
-
-            if (expectedEnumPath != null &&
-                !backup.EnumPath.Equals(expectedEnumPath, StringComparison.OrdinalIgnoreCase))
-            {
-                return (false, null, false, "Existing EDID backup belongs to a different display.");
-            }
-
-            bool isSplitFormat = backup.Version == 2 || (backup.Version == 0 && (hasHadDevProp || hasHadDrvProp));
-            bool isLegacyV1 = !isSplitFormat && backup.Version == 0 && hasOrigProp;
-            if (!isSplitFormat && !isLegacyV1)
-                return (false, null, false, "Unrecognized EDID backup format.");
-
-            if (!IsValidEdidBlock(backup.DeviceBlock0) || !IsValidEdidBlock(backup.DeviceBlock1) ||
-                !IsValidEdidBlock(backup.DriverBlock0) || !IsValidEdidBlock(backup.DriverBlock1) ||
-                !IsValidEdidBlock(backup.OrigBlock0) || !IsValidEdidBlock(backup.OrigBlock1))
-            {
-                return (false, null, false, "EDID backup blocks failed validation.");
-            }
-
-            return (true, backup, isLegacyV1, null);
-        }
-
         private static readonly byte[] CustomTimings = [0xA9, 0x3C, 0xA9, 0, 0xA1, 0x3C, 0xA1, 0];
+        private static readonly object EdidLock = new();
 
-        public static bool IsCustomResolutionInstalled()
+        private static EdidTarget? ReadEdidTarget()
         {
-            try
-            {
-                string? devParams = FindActiveDisplayEnumPath();
-                if (devParams == null) return false;
-                using var k = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
-                return k?.GetValue("0") is byte[] block && block.Length == 128 &&
-                    block.AsSpan(38, CustomTimings.Length).SequenceEqual(CustomTimings);
-            }
-            catch { return false; }
+            var path = FindActiveDisplayEnumPath();
+            if (path == null || !ValidEnumPathRx.IsMatch(path)) return null;
+            using var display = Registry.LocalMachine.OpenSubKey(path);
+            if (display?.GetValue("EDID") is not byte[] physical || physical.Length < 128 || physical.Length % 128 != 0)
+                return null;
+
+            using var node = Registry.LocalMachine.OpenSubKey(path[..^@"\Device Parameters".Length]);
+            string? driver = node?.GetValue("Driver") as string;
+            if (driver != null && !ValidDriverRx.IsMatch(driver)) return null;
+
+            using var monitor = driver == null ? null :
+                Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{driver}");
+            if (driver != null && monitor == null) return null;
+            string version = $"{monitor?.GetValue("DriverVersion")}|{monitor?.GetValue("InfPath")}|{ReadGraphicsDriverPackage(path)}";
+            return new EdidTarget(path, driver, physical, version);
         }
 
-        public static bool CanRemoveCustomResolutions() => File.Exists(EdidBackupPath) || FindResolutionPackOverride() != null;
-
-        private static EdidBackup? FindResolutionPackOverride()
+        private static string ReadGraphicsDriverPackage(string path)
         {
-            try
+            const string enumPrefix = @"SYSTEM\CurrentControlSet\Enum\";
+            const string registryPrefix = @"\Registry\Machine\";
+            const uint getDeviceInterfaceName = 1;
+            string instance = path[enumPrefix.Length..^@"\Device Parameters".Length].Replace('\\', '#');
+            string interfacePrefix = $@"\\?\{instance}#";
+            var adapter = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            for (uint i = 0; EnumDisplayDevicesW(null, i, ref adapter, 0); i++)
             {
-                string? device = FindActiveDisplayEnumPath();
-                if (device == null || !device.Contains(@"\DISPLAY\CSW0801\", StringComparison.OrdinalIgnoreCase))
-                    return null;
-
-                using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("ClawHub.Assets.edid_custom.bin");
-                if (resource == null || resource.Length != 256) return null;
-                byte[] edid = new byte[256];
-                resource.ReadExactly(edid);
-
-                bool Matches(string path)
+                if ((adapter.StateFlags & DISPLAY_DEVICE_ACTIVE) == 0) continue;
+                var monitor = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                for (uint j = 0; EnumDisplayDevicesW(adapter.DeviceName, j, ref monitor, getDeviceInterfaceName); j++)
                 {
-                    using var key = Registry.LocalMachine.OpenSubKey(path + @"\EDID_OVERRIDE");
-                    return key?.GetValue("0") is byte[] first && key.GetValue("1") is byte[] second &&
-                        first.AsSpan().SequenceEqual(edid.AsSpan(0, 128)) &&
-                        second.AsSpan().SequenceEqual(edid.AsSpan(128, 128));
+                    if (!monitor.DeviceID.StartsWith(interfacePrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !adapter.DeviceKey.StartsWith(registryPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    using var key = Registry.LocalMachine.OpenSubKey(adapter.DeviceKey[registryPrefix.Length..]);
+                    return $"{key?.GetValue("DriverVersion")}|{key?.GetValue("InfPath")}";
                 }
-
-                using var devKey = Registry.LocalMachine.OpenSubKey(device[..^@"\Device Parameters".Length]);
-                string? driver = devKey?.GetValue("Driver") as string;
-                bool deviceMatches = Matches(device);
-                bool driverMatches = driver != null && ValidDriverRx.IsMatch(driver) &&
-                    Matches($@"SYSTEM\CurrentControlSet\Control\Class\{driver}");
-                return deviceMatches || driverMatches
-                    ? new EdidBackup { EnumPath = device, Driver = driverMatches ? driver : null,
-                        HadDeviceOverride = deviceMatches, HadDriverOverride = driverMatches }
-                    : null;
             }
-            catch { return null; }
+            return "";
         }
 
-        public static (bool Ok, string Message) InstallCustomResolutions()
+        private static EdidBlocks ReadEdidBlocks(string? path)
         {
-            string? devParams = FindActiveDisplayEnumPath();
-            if (string.IsNullOrEmpty(devParams) || !ValidEnumPathRx.IsMatch(devParams))
-                return (false, "Active internal display EDID not found.");
+            if (path == null) return EdidBlocks.Empty;
+            using var key = Registry.LocalMachine.OpenSubKey(path);
+            return new EdidBlocks(EncodeEdidValue(key?.GetValue("0")), EncodeEdidValue(key?.GetValue("1")));
+        }
 
-            // Validate existing backup or create a verified v2 backup before touching registry
-            bool createdBackupNow = false;
-            EdidBackup? createdBackupObj = null;
-            string? monitorDriver;
-            if (File.Exists(EdidBackupPath))
+        private static string? EncodeEdidValue(object? value) => value switch
+        {
+            null => null,
+            byte[] bytes when bytes.Length >= 128 && bytes.Length % 128 == 0 => Convert.ToBase64String(bytes),
+            _ => throw new InvalidDataException()
+        };
+
+        private static EdidBlocks ResolutionBlocks(byte[] edid)
+        {
+            byte[] block = edid[..128];
+            CustomTimings.CopyTo(block, 38);
+            int checksum = 0;
+            for (int i = 0; i < 127; i++) checksum += block[i];
+            block[127] = unchecked((byte)-checksum);
+            return new EdidBlocks(Convert.ToBase64String(block),
+                edid.Length >= 256 ? Convert.ToBase64String(edid, 128, 128) : null);
+        }
+
+        private static EdidBlocks? LegacyResolutionBlocks(EdidTarget target)
+        {
+            if (!target.EnumPath.Contains(@"\DISPLAY\CSW0801\", StringComparison.OrdinalIgnoreCase)) return null;
+            using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("ClawHub.Assets.edid_custom.bin");
+            if (resource?.Length != 256) return null;
+            byte[] edid = new byte[256];
+            resource.ReadExactly(edid);
+            return new EdidBlocks(Convert.ToBase64String(edid, 0, 128), Convert.ToBase64String(edid, 128, 128));
+        }
+
+        private static bool IsClawHubOverride(EdidBlocks current, EdidBlocks generated, EdidBlocks? legacy) =>
+            current == generated || current == legacy;
+
+        private static bool BackupMatches(EdidBackup backup, EdidTarget target) =>
+            backup.EnumPath.Equals(target.EnumPath, StringComparison.OrdinalIgnoreCase) &&
+            (backup.Version == 0 && backup.Driver == null ||
+                string.Equals(backup.Driver, target.Driver, StringComparison.OrdinalIgnoreCase)) &&
+            (backup.Version != 3 || (backup.EdidHash == target.EdidHash && backup.DriverVersion == target.DriverVersion));
+
+        private static EdidBackup? LoadEdidBackup(EdidTarget target, bool hasOverride)
+        {
+            if (!File.Exists(EdidBackupPath)) return null;
+            var backup = JsonSerializer.Deserialize<EdidBackup>(File.ReadAllText(EdidBackupPath))
+                ?? throw new InvalidDataException();
+            if (!BackupMatches(backup, target)) return null;
+            if (backup.Version == 3 || (hasOverride && backup.Version is 0 or 2)) return backup;
+            return null;
+        }
+
+        private static EdidBlocks GetSavedBlocks(string? block0, string? block1) =>
+            new(NormalizeSavedBlock(block0), NormalizeSavedBlock(block1));
+
+        private static string? NormalizeSavedBlock(string? block) =>
+            string.IsNullOrEmpty(block) ? null : EncodeEdidValue(Convert.FromBase64String(block));
+
+        private static void SaveEdidBackup(EdidTarget target, EdidBlocks device, EdidBlocks driver)
+        {
+            if (device == EdidBlocks.Empty && driver == EdidBlocks.Empty)
             {
-                var (ok, savedBackup, isLegacyV1, err) = TryLoadBackup(devParams);
-                if (!ok) return (false, err!);
-                if (isLegacyV1)
-                    return (false, "Legacy v1 EDID backup lacks driver branch snapshot. Run Remove first, then Install again.");
-                monitorDriver = savedBackup!.Driver;
+                File.Delete(EdidBackupPath);
+                return;
             }
-            else
+            var backup = new EdidBackup
             {
-                if (FindResolutionPackOverride() != null)
-                    return (false, "Remove the existing Resolution Pack override before installing again.");
+                Version = 3, EnumPath = target.EnumPath, Driver = target.Driver,
+                EdidHash = target.EdidHash, DriverVersion = target.DriverVersion,
+                DeviceBlock0 = device.Block0, DeviceBlock1 = device.Block1,
+                DriverBlock0 = driver.Block0, DriverBlock1 = driver.Block1
+            };
+            Directory.CreateDirectory(HubSettings.Dir);
+            var temporary = EdidBackupPath + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(backup));
+                File.Move(temporary, EdidBackupPath, overwrite: true);
+            }
+            finally { File.Delete(temporary); }
+        }
+
+        public static bool IsCustomResolutionInstalled() => GetCustomResolutionState().Installed;
+        public static bool CanRemoveCustomResolutions() => GetCustomResolutionState().CanRemove;
+
+        internal static (bool Installed, bool CanRemove) GetCustomResolutionState()
+        {
+            try
+            {
+                var target = ReadEdidTarget();
+                if (target == null) return default;
+                var generated = ResolutionBlocks(target.Physical);
+                var legacy = LegacyResolutionBlocks(target);
+                bool device = IsClawHubOverride(ReadEdidBlocks(target.DeviceOverride), generated, legacy);
+                bool driver = IsClawHubOverride(ReadEdidBlocks(target.DriverOverride), generated, legacy);
+                return (device && (target.DriverOverride == null || driver), device || driver);
+            }
+            catch { return default; }
+        }
+
+        public static (bool Ok, string Message) InstallCustomResolutions() => ChangeCustomResolutions(install: true);
+        public static (bool Ok, string Message) RemoveCustomResolutions() => ChangeCustomResolutions(install: false);
+
+        private static (bool Ok, string Message) ChangeCustomResolutions(bool install)
+        {
+            lock (EdidLock)
+            {
                 try
                 {
-                    string devNode = devParams.Substring(0, devParams.Length - @"\Device Parameters".Length);
-                    using var devNodeKey = Registry.LocalMachine.OpenSubKey(devNode);
-                    string? driver = devNodeKey?.GetValue("Driver")?.ToString();
-                    if (driver != null && !ValidDriverRx.IsMatch(driver)) driver = null;
-                    monitorDriver = driver;
+                    var target = ReadEdidTarget();
+                    if (target == null) return (false, Lang.S("ErrNoActiveDisplay"));
+                    var generated = ResolutionBlocks(target.Physical);
+                    var legacy = LegacyResolutionBlocks(target);
+                    var device = ReadEdidBlocks(target.DeviceOverride);
+                    var driver = ReadEdidBlocks(target.DriverOverride);
+                    bool deviceOwned = IsClawHubOverride(device, generated, legacy);
+                    bool driverOwned = IsClawHubOverride(driver, generated, legacy);
+                    if (!install && !deviceOwned && !driverOwned)
+                        return (false, Lang.S("ResNothingToRemove"));
 
-                    using var devOv = Registry.LocalMachine.OpenSubKey(devParams + @"\EDID_OVERRIDE");
-                    using var drvOv = driver != null
-                        ? Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{driver}\EDID_OVERRIDE")
-                        : null;
+                    var backup = LoadEdidBackup(target, deviceOwned || driverOwned);
+                    var savedDevice = GetSavedBlocks(backup?.DeviceBlock0 ?? backup?.OrigBlock0,
+                        backup?.DeviceBlock1 ?? backup?.OrigBlock1);
+                    var savedDriver = GetSavedBlocks(backup?.DriverBlock0, backup?.DriverBlock1);
+                    if (install)
+                        SaveEdidBackup(target, deviceOwned ? savedDevice : device, driverOwned ? savedDriver : driver);
 
-                    var backup = new EdidBackup
-                    {
-                        Version = 2,
-                        EnumPath = devParams,
-                        Driver = driver,
-                        HadDeviceOverride = devOv != null,
-                        DeviceBlock0 = devOv?.GetValue("0") is byte[] db0 ? Convert.ToBase64String(db0) : null,
-                        DeviceBlock1 = devOv?.GetValue("1") is byte[] db1 ? Convert.ToBase64String(db1) : null,
-                        HadDriverOverride = drvOv != null,
-                        DriverBlock0 = drvOv?.GetValue("0") is byte[] rb0 ? Convert.ToBase64String(rb0) : null,
-                        DriverBlock1 = drvOv?.GetValue("1") is byte[] rb1 ? Convert.ToBase64String(rb1) : null
-                    };
-                    Directory.CreateDirectory(HubSettings.Dir);
-                    string tmpBackup = EdidBackupPath + $".{Guid.NewGuid():N}.tmp";
-                    File.WriteAllText(tmpBackup, JsonSerializer.Serialize(backup));
-                    try { File.Move(tmpBackup, EdidBackupPath); }
-                    finally { File.Delete(tmpBackup); }
-                    createdBackupNow = true;
-                    createdBackupObj = backup;
-                    var (ok, _, _, err) = TryLoadBackup(devParams);
-                    if (!ok)
-                    {
-                        try { File.Delete(EdidBackupPath); } catch { }
-                        return (false, err!);
-                    }
+                    var nextDevice = install ? generated : deviceOwned ? savedDevice : device;
+                    var nextDriver = target.DriverOverride == null ? EdidBlocks.Empty :
+                        install ? generated : driverOwned ? savedDriver : driver;
+                    var result = RunElevatedPowerShell(
+                        BuildEdidScript(target, device, driver, nextDevice, nextDriver),
+                        Lang.S(install ? "ResInstallOk" : "ResRemoveOk"));
+                    if (!result.Ok) return result;
+                    if (ReadEdidBlocks(target.DeviceOverride) != nextDevice ||
+                        ReadEdidBlocks(target.DriverOverride) != nextDriver)
+                        return (false, Lang.S("ResVerifyFailed"));
+                    if (!install) File.Delete(EdidBackupPath);
+                    return result;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException)
                 {
-                    return (false, $"Failed to write EDID backup: {ex.Message}");
+                    return (false, Lang.S("ResEdidAccessFailed"));
                 }
             }
-
-            string escDp = devParams.Replace("'", "''");
-            string script = $$"""
-$ErrorActionPreference = 'Stop'
-$dp = "HKLM:\{{escDp}}"
-if (-not (Test-Path $dp)) { throw "Target display EDID not found" }
-
-$orig = (Get-ItemProperty -Path $dp).EDID
-if (-not $orig -or $orig.Length -lt 128) { throw "Invalid EDID length" }
-
-$mod = [byte[]]$orig.Clone()
-# Inject Standard Timings: 1600x1000@120Hz, 1600x1000@60Hz, 1536x960@120Hz, 1536x960@60Hz
-$mod[38] = 0xA9; $mod[39] = 0x3C
-$mod[40] = 0xA9; $mod[41] = 0x00
-$mod[42] = 0xA1; $mod[43] = 0x3C
-$mod[44] = 0xA1; $mod[45] = 0x00
-$sum = 0; for ($i = 0; $i -lt 127; $i++) { $sum += $mod[$i] }
-$mod[127] = [byte]((256 - ($sum % 256)) % 256)
-
-$ov1 = Join-Path $dp "EDID_OVERRIDE"
-if (-not (Test-Path $ov1)) { New-Item -Path $ov1 -Force | Out-Null }
-Set-ItemProperty -Path $ov1 -Name "0" -Value $mod[0..127] -Type Binary
-if ($mod.Length -ge 256) { Set-ItemProperty -Path $ov1 -Name "1" -Value $mod[128..255] -Type Binary }
-else { Remove-ItemProperty -Path $ov1 -Name "1" -ErrorAction SilentlyContinue }
-
-$driver = "{{monitorDriver}}"
-if ($driver) {
-    $ov2 = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$driver\EDID_OVERRIDE"
-    if (-not (Test-Path $ov2)) { New-Item -Path $ov2 -Force | Out-Null }
-    Set-ItemProperty -Path $ov2 -Name "0" -Value $mod[0..127] -Type Binary
-    if ($mod.Length -ge 256) { Set-ItemProperty -Path $ov2 -Name "1" -Value $mod[128..255] -Type Binary }
-    else { Remove-ItemProperty -Path $ov2 -Name "1" -ErrorAction SilentlyContinue }
-}
-
-""";
-            var res = RunElevatedPowerShell(script, Lang.S("ResInstallOk"));
-            if (!res.Ok && res.Message != Lang.S("TimeoutErr") && createdBackupNow && createdBackupObj != null)
-            {
-                // Only remove the new backup if registry was NOT modified (e.g. UAC cancelled);
-                // if registry already has our changes (e.g. pnputil failed), keep the backup for rollback.
-                bool devUnchanged = VerifyEdidBranchState(
-                    createdBackupObj.EnumPath + @"\EDID_OVERRIDE",
-                    createdBackupObj.HadDeviceOverride,
-                    createdBackupObj.DeviceBlock0 ?? "",
-                    createdBackupObj.DeviceBlock1 ?? "");
-                bool drvUnchanged = string.IsNullOrEmpty(createdBackupObj.Driver) || VerifyEdidBranchState(
-                    $@"SYSTEM\CurrentControlSet\Control\Class\{createdBackupObj.Driver}\EDID_OVERRIDE",
-                    createdBackupObj.HadDriverOverride,
-                    createdBackupObj.DriverBlock0 ?? "",
-                    createdBackupObj.DriverBlock1 ?? "");
-                if (devUnchanged && drvUnchanged)
-                {
-                    try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
-                }
-            }
-            if (res.Ok)
-            {
-                using var physical = Registry.LocalMachine.OpenSubKey(devParams);
-                if (physical?.GetValue("EDID") is not byte[] edid || edid.Length < 128)
-                    return (false, "The physical EDID could not be read for verification.");
-                CustomTimings.CopyTo(edid, 38);
-                int checksum = 0;
-                for (int i = 0; i < 127; i++) checksum += edid[i];
-                edid[127] = (byte)((256 - checksum % 256) % 256);
-                string b0 = Convert.ToBase64String(edid, 0, 128);
-                string b1 = edid.Length >= 256 ? Convert.ToBase64String(edid, 128, 128) : "";
-                if (!VerifyEdidBranchState(devParams + @"\EDID_OVERRIDE", true, b0, b1) ||
-                    (monitorDriver != null && !VerifyEdidBranchState(
-                        $@"SYSTEM\CurrentControlSet\Control\Class\{monitorDriver}\EDID_OVERRIDE", true, b0, b1)))
-                    return (false, "The override could not be verified. The backup was kept.");
-            }
-            return res;
         }
 
-        public static (bool Ok, string Message) RemoveCustomResolutions()
+        private static string BuildEdidScript(EdidTarget target, EdidBlocks device, EdidBlocks driver,
+            EdidBlocks nextDevice, EdidBlocks nextDriver)
         {
-            var (valid, backup, isLegacyV1, err) = TryLoadBackup(null);
-            bool legacyPack = !File.Exists(EdidBackupPath);
-            if (legacyPack) backup = FindResolutionPackOverride();
-            if (backup == null || (!valid && !legacyPack))
-                return (false, err!);
-
-            string escDp = backup.EnumPath.Replace("'", "''");
-            string escDrv = (backup.Driver ?? "").Replace("'", "''");
-            bool hasLegacyOrig = !string.IsNullOrEmpty(backup.OrigBlock0) || !string.IsNullOrEmpty(backup.OrigBlock1);
-            bool hadDev = isLegacyV1 ? hasLegacyOrig : backup.HadDeviceOverride;
-            bool hadDrv = !isLegacyV1 && backup.HadDriverOverride;
-            string db0 = (isLegacyV1 ? backup.OrigBlock0 : backup.DeviceBlock0) ?? "";
-            string db1 = (isLegacyV1 ? backup.OrigBlock1 : backup.DeviceBlock1) ?? "";
-            string rb0 = (!isLegacyV1 ? backup.DriverBlock0 : null) ?? "";
-            string rb1 = (!isLegacyV1 ? backup.DriverBlock1 : null) ?? "";
-            bool skipDriverBranch = isLegacyV1;
-
-            string script = $$"""
+            string deviceNode = target.EnumPath[..^@"\Device Parameters".Length];
+            return $$"""
 $ErrorActionPreference = 'Stop'
-$dp = "HKLM:\{{escDp}}"
-$ov1 = Join-Path $dp "EDID_OVERRIDE"
+$node = 'HKLM:\{{deviceNode}}'
+$parameters = 'HKLM:\{{target.EnumPath}}'
+$properties = Get-ItemProperty -LiteralPath $node
+if ([string]$properties.Driver -ne '{{target.Driver}}' -or
+    [Convert]::ToBase64String((Get-ItemProperty -LiteralPath $parameters).EDID) -cne '{{Convert.ToBase64String(target.Physical)}}') { exit 2 }
 
-function Restore-Or-Remove($ovPath, [bool]$hadPrev, [string]$b0, [string]$b1) {
-    if ($hadPrev) {
-        if (-not (Test-Path $ovPath)) { New-Item -Path $ovPath -Force | Out-Null }
-        if ($b0 -ne "") { Set-ItemProperty -Path $ovPath -Name "0" -Value ([Convert]::FromBase64String($b0)) -Type Binary -ErrorAction Stop }
-        elseif ($null -ne (Get-ItemProperty -Path $ovPath -Name "0" -ErrorAction SilentlyContinue)) { Remove-ItemProperty -Path $ovPath -Name "0" -ErrorAction Stop }
-        if ($b1 -ne "") { Set-ItemProperty -Path $ovPath -Name "1" -Value ([Convert]::FromBase64String($b1)) -Type Binary -ErrorAction Stop }
-        elseif ($null -ne (Get-ItemProperty -Path $ovPath -Name "1" -ErrorAction SilentlyContinue)) { Remove-ItemProperty -Path $ovPath -Name "1" -ErrorAction Stop }
-    } elseif (Test-Path $ovPath) {
-        Remove-Item -Path $ovPath -Recurse -Force -ErrorAction Stop
+function Read-Block($key, $name) {
+    if ($null -eq $key) { return '' }
+    $value = $key.GetValue($name)
+    if ($null -eq $value) { return '' }
+    return [Convert]::ToBase64String($value)
+}
+
+function Write-Blocks($path, $block0, $block1) {
+    if ($block0 -or $block1) {
+        if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+    } elseif (-not (Test-Path -LiteralPath $path)) { return }
+    if ($block0) { Set-ItemProperty -LiteralPath $path -Name '0' -Value ([Convert]::FromBase64String($block0)) -Type Binary }
+    elseif ($null -ne (Get-ItemProperty -LiteralPath $path -Name '0' -ErrorAction SilentlyContinue)) { Remove-ItemProperty -LiteralPath $path -Name '0' }
+    if ($block1) { Set-ItemProperty -LiteralPath $path -Name '1' -Value ([Convert]::FromBase64String($block1)) -Type Binary }
+    elseif ($null -ne (Get-ItemProperty -LiteralPath $path -Name '1' -ErrorAction SilentlyContinue)) { Remove-ItemProperty -LiteralPath $path -Name '1' }
+    $key = Get-Item -LiteralPath $path
+    try {
+        $empty = $key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0
+    } finally { $key.Close() }
+    if ($empty) { Remove-Item -LiteralPath $path }
+}
+
+$changes = @(
+    @{ Path = 'HKLM:\{{target.DeviceOverride}}'; Before0 = '{{device.Block0}}'; Before1 = '{{device.Block1}}'; After0 = '{{nextDevice.Block0}}'; After1 = '{{nextDevice.Block1}}' }
+{{(target.DriverOverride == null ? "" : $"    @{{ Path = 'HKLM:\\{target.DriverOverride}'; Before0 = '{driver.Block0}'; Before1 = '{driver.Block1}'; After0 = '{nextDriver.Block0}'; After1 = '{nextDriver.Block1}' }}")}}
+)
+foreach ($change in $changes) {
+    $key = Get-Item -LiteralPath $change.Path -ErrorAction SilentlyContinue
+    try {
+        if ((Read-Block $key '0') -cne $change.Before0 -or (Read-Block $key '1') -cne $change.Before1) { exit 2 }
+    } finally { if ($null -ne $key) { $key.Close() } }
+}
+$attempted = @()
+try {
+    foreach ($change in $changes) {
+        if ($change.Before0 -ceq $change.After0 -and $change.Before1 -ceq $change.After1) { continue }
+        $attempted += $change
+        Write-Blocks $change.Path $change.After0 $change.After1
     }
+} catch {
+    foreach ($change in $attempted) {
+        try { Write-Blocks $change.Path $change.Before0 $change.Before1 } catch { Write-Error $_ -ErrorAction Continue }
+    }
+    exit 1
 }
-
-if ({{(!legacyPack || hadDev ? "$true" : "$false")}}) {
-    Restore-Or-Remove $ov1 {{(hadDev ? "$true" : "$false")}} "{{db0}}" "{{db1}}"
-}
-if ("{{escDrv}}" -ne "" -and -not {{(skipDriverBranch ? "$true" : "$false")}}) {
-    Restore-Or-Remove "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{{escDrv}}\EDID_OVERRIDE" {{(hadDrv ? "$true" : "$false")}} "{{rb0}}" "{{rb1}}"
-}
-
 """;
-            var res = RunElevatedPowerShell(script, Lang.S("ResRemoveOk"));
-            if (!res.Ok) return res;
-
-            // Verify registry post-state before deleting backup
-            if (((!legacyPack || hadDev) && !VerifyEdidBranchState(backup.EnumPath + @"\EDID_OVERRIDE", hadDev, db0, db1)) ||
-                (!skipDriverBranch && !string.IsNullOrEmpty(backup.Driver) &&
-                 !VerifyEdidBranchState($@"SYSTEM\CurrentControlSet\Control\Class\{backup.Driver}\EDID_OVERRIDE", hadDrv, rb0, rb1)))
-            {
-                return (false, "Rollback script finished, but registry state did not match expected backup; keeping backup file.");
-            }
-
-            try { if (File.Exists(EdidBackupPath)) File.Delete(EdidBackupPath); } catch { }
-            return res;
-        }
-
-        private static bool VerifyEdidBranchState(string relKey, bool hadPrev, string b0, string b1)
-        {
-            try
-            {
-                using var k = Registry.LocalMachine.OpenSubKey(relKey);
-                if (!hadPrev) return k == null;
-                if (k == null) return false;
-                if (!string.IsNullOrEmpty(b0))
-                {
-                    if (k.GetValue("0") is not byte[] cur0 || !cur0.AsSpan().SequenceEqual(Convert.FromBase64String(b0))) return false;
-                }
-                else if (k.GetValue("0") != null) return false;
-
-                if (!string.IsNullOrEmpty(b1))
-                {
-                    if (k.GetValue("1") is not byte[] cur1 || !cur1.AsSpan().SequenceEqual(Convert.FromBase64String(b1))) return false;
-                }
-                else if (k.GetValue("1") != null) return false;
-                return true;
-            }
-            catch { return false; }
         }
 
         public static bool IsColorProfileRegistered()
@@ -665,11 +594,20 @@ if ("{{escDrv}}" -ne "" -and -not {{(skipDriverBranch ? "$true" : "$false")}}) {
                 using var p = Process.Start(psi);
                 if (p == null) return (false, Lang.S("UacFail"));
                 if (!p.WaitForExit(30000)) { stillRunning = true; return (false, Lang.S("TimeoutErr")); }
-                return p.ExitCode == 0 ? (true, successMsg) : (false, Lang.F("ExitCodeErr", p.ExitCode));
+                return p.ExitCode switch
+                {
+                    0 => (true, successMsg),
+                    2 => (false, Lang.S("ResDisplayChanged")),
+                    _ => (false, Lang.F("ExitCodeErr", p.ExitCode))
+                };
             }
-            catch (Exception ex)
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                return (false, ex.Message);
+                return (false, Lang.S("ResUacCancelled"));
+            }
+            catch (Exception)
+            {
+                return (false, Lang.S("UacFail"));
             }
             finally
             {

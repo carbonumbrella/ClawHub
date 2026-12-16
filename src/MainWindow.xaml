@@ -218,168 +218,60 @@
                 <!-- TAB 0: Sleep & Power -->
                 <Grid x:Name="SleepPage" Visibility="Visible">
                 <ScrollViewer x:Name="SleepPanel" Visibility="Visible" Focusable="False" VerticalScrollBarVisibility="Auto">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition/>
-                            <ColumnDefinition Width="16"/>
-                            <ColumnDefinition/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Left column -->
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="{DynamicResource Str_SecTimers}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str_HibernateModeSection}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
+                        <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtHibernateMode" Text="{DynamicResource Str_HibernateModeOff}"
+                                           FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <Button x:Name="BtnApplyHibernateMode" Content="{DynamicResource Str_HibernateModeApply}"
+                                        Style="{StaticResource Flat}" HorizontalAlignment="Left" Click="HibernateMode_Click"/>
+                                <Button x:Name="BtnRestoreHibernateMode" Content="{DynamicResource Str_HibernateModeRestore}"
+                                        Style="{StaticResource Flat}" HorizontalAlignment="Left" Visibility="Collapsed" Click="HibernateMode_Click"/>
+                                <StackPanel x:Name="HibernateTimerPanel" Margin="0,12,0,0">
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10" HorizontalAlignment="Left">
                                         <UniformGrid Rows="1">
-                                            <RadioButton x:Name="PwrSrcDc" Content="{DynamicResource Str_SrcDc}" GroupName="pwrSrc" Style="{StaticResource Seg}" IsChecked="True" Checked="PwrSrc_Changed"/>
-                                            <RadioButton x:Name="PwrSrcAc" Content="{DynamicResource Str_SrcAc}" GroupName="pwrSrc" Style="{StaticResource Seg}" Checked="PwrSrc_Changed"/>
+                                            <RadioButton x:Name="TimerBattery" Content="{DynamicResource Str_SrcDc}" GroupName="hibTimerSource"
+                                                         Style="{StaticResource Seg}" IsChecked="True" Checked="HibernateTimerSource_Changed"/>
+                                            <RadioButton Content="{DynamicResource Str_SrcAc}" GroupName="hibTimerSource"
+                                                         Style="{StaticResource Seg}" Checked="HibernateTimerSource_Changed"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="{DynamicResource Str_SleepAfter}" Foreground="{DynamicResource Sub}" FontSize="11.5" Margin="2,0,0,4"/>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
-                                        <UniformGrid Rows="1">
-                                            <RadioButton x:Name="SlpOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
-                                            <RadioButton x:Name="Slp5" Content="{DynamicResource Str_M5}" Tag="300" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
-                                            <RadioButton x:Name="Slp10" Content="{DynamicResource Str_M10}" Tag="600" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
-                                            <RadioButton x:Name="Slp30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="slpT" Style="{StaticResource Seg}" Click="SleepTimer_Click"/>
+                                    <TextBlock Text="{DynamicResource Str_DisplayIdleTimer}" Foreground="{DynamicResource Sub}" Margin="2,0,0,4"/>
+                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,8">
+                                        <UniformGrid x:Name="DisplayIdleOptions" Rows="1">
+                                            <RadioButton Content="{DynamicResource Str_Off}" Tag="0" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_TimerOneMinute}" Tag="60" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_TimerThreeMinutes}" Tag="180" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_M5}" Tag="300" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_M10}" Tag="600" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_TimerFifteenMinutes}" Tag="900" GroupName="displayIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
                                         </UniformGrid>
                                     </Border>
+                                    <TextBlock x:Name="TxtDisplayIdleCustom" Foreground="{DynamicResource Sub}" FontSize="11"
+                                               Margin="2,0,0,8" Visibility="Collapsed"/>
                                     <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
-                                        <TextBlock Text="{DynamicResource Str_HibAfter}" Foreground="{DynamicResource Sub}"
-                                                   FontSize="11.5" VerticalAlignment="Center"/>
-                                        <local:HelpTip x:Name="HibernateHelp" Text="{DynamicResource Str_TipHibernate}"/>
+                                        <TextBlock Text="{DynamicResource Str_DirectHibernateIdleTimer}" Foreground="{DynamicResource Sub}" VerticalAlignment="Center"/>
+                                        <local:HelpTip Text="{DynamicResource Str_DirectHibernateTimerHint}"/>
                                     </StackPanel>
                                     <Border Style="{StaticResource SegBox}">
-                                        <UniformGrid x:Name="HibTimers" IsEnabled="False" Rows="1">
-                                            <RadioButton x:Name="HibOff" Content="{DynamicResource Str_Off}" Tag="0" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
-                                            <RadioButton x:Name="Hib10" Content="{DynamicResource Str_M10}" Tag="600" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
-                                            <RadioButton x:Name="Hib30" Content="{DynamicResource Str_M30}" Tag="1800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
-                                            <RadioButton x:Name="Hib1h" Content="{DynamicResource Str_H1}" Tag="3600" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
-                                            <RadioButton x:Name="Hib2h" Content="{DynamicResource Str_H2}" Tag="7200" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
-                                            <RadioButton x:Name="Hib3h" Content="{DynamicResource Str_H3}" Tag="10800" GroupName="hibT" Style="{StaticResource Seg}" Click="HibTimer_Click"/>
+                                        <UniformGrid x:Name="DirectHibernateOptions" Rows="1">
+                                            <RadioButton Content="{DynamicResource Str_Off}" Tag="0" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_M5}" Tag="300" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_M10}" Tag="600" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_M30}" Tag="1800" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_H1}" Tag="3600" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
+                                            <RadioButton Content="{DynamicResource Str_H2}" Tag="7200" GroupName="directHibernateIdle" Style="{StaticResource Seg}" Click="HibernateTimerValue_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock x:Name="TxtTimerCustom" Visibility="Collapsed" Foreground="{DynamicResource Accent}" FontSize="11" TextWrapping="Wrap" Margin="2,8,0,0"/>
-                                    <StackPanel x:Name="PnlEnableHibernate" Visibility="Collapsed" Margin="0,10,0,0">
-                                        <TextBlock x:Name="TxtHibernateSetup" Text="{DynamicResource Str_HibDisabledHint}"
-                                                   Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                        <Button x:Name="BtnEnableHibernate" Content="{DynamicResource Str_EnableHib}" Style="{StaticResource Flat}" Click="BtnEnableHibernate_Click" HorizontalAlignment="Left"/>
-                                    </StackPanel>
+                                    <TextBlock x:Name="TxtHibernateTimerNote" Foreground="{DynamicResource Sub}" FontSize="11.5"
+                                               Margin="2,8,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="{DynamicResource Str_SecWakeLog}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <DockPanel>
-                                        <local:HelpTip x:Name="SleepStatisticsHelp" DockPanel.Dock="Right" VerticalAlignment="Top"
-                                                       Text="{DynamicResource Str_TipLastSleep}"/>
-                                        <TextBlock x:Name="TxtLastSleep" Text="{DynamicResource Str_NoSleepLog}" Foreground="{DynamicResource Sub}"
-                                                   FontSize="11.5" TextWrapping="Wrap"/>
-                                    </DockPanel>
-                                    <Button x:Name="BtnSleepStudy" Content="{DynamicResource Str_SleepStudyButton}"
-                                            Style="{StaticResource Flat}" HorizontalAlignment="Left" Margin="0,8,0,0"
-                                            IsEnabled="False" Click="BtnSleepStudy_Click"/>
-                                    <TextBlock x:Name="TxtLastSleepAlert" Foreground="{DynamicResource Danger}" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
-                                </StackPanel>
-                            </Border>
-
-                            <StackPanel Orientation="Horizontal" Margin="4,0,0,4">
-                                <TextBlock Text="{DynamicResource Str_SecWakeSrc}" Style="{StaticResource Label}" Margin="0" VerticalAlignment="Center"/>
-                                <local:HelpTip Text="{DynamicResource Str_TipWakeSrc}"/>
                             </StackPanel>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock x:Name="TxtWakeSources" Text="..." Foreground="{DynamicResource Sub}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BtnWakeDisable" Content="{DynamicResource Str_BtnWakeDisable}" Style="{StaticResource Flat}" Click="BtnWakeDisable_Click" Margin="0,0,8,0"/>
-                                        <Button x:Name="BtnWakeRestore" Content="{DynamicResource Str_BtnWakeRestore}" Style="{StaticResource Flat}" Click="BtnWakeRestore_Click"/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-
-                        </StackPanel>
-
-                        <!-- Right column -->
-                        <DockPanel Grid.Column="2" LastChildFill="True">
-                            <Button x:Name="BtnSleepReset" DockPanel.Dock="Bottom" Content="{DynamicResource Str_BtnSleepReset}" Style="{StaticResource Flat}" Click="BtnSleepRestore_Click" HorizontalAlignment="Right" Margin="0,0,0,12"/>
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Str_SecPowerBtn}" Style="{StaticResource Label}" Margin="4,0,0,4"/>
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
-                                        <TextBlock Text="{DynamicResource Str_PowerBtnAction}" Foreground="{DynamicResource Sub}"
-                                                   FontSize="11.5" VerticalAlignment="Center"/>
-                                        <local:HelpTip x:Name="PowerButtonSleepHelp" Text="{DynamicResource Str_SleepWelcomeMessage}"/>
-                                    </StackPanel>
-                                    <Border Style="{StaticResource SegBox}" Margin="0,0,0,10">
-                                        <UniformGrid Rows="1">
-                                            <RadioButton x:Name="BtnActSleep" Content="{DynamicResource Str_BtnSleep}" GroupName="btnAct" Style="{StaticResource Seg}" Click="BtnPowerAction_Click"/>
-                                            <RadioButton x:Name="BtnActHib" Content="{DynamicResource Str_BtnHib}" GroupName="btnAct" Style="{StaticResource Seg}" IsEnabled="False" Click="BtnPowerAction_Click"/>
-                                        </UniformGrid>
-                                    </Border>
-                                    <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkStandbyNet" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Str_StandbyNet}" FontSize="12" VerticalAlignment="Center"/>
-                                            <local:HelpTip Text="{DynamicResource Str_TipStandbyNet}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,8">
-                                        <CheckBox x:Name="ChkRtcWake" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Str_RtcWake}" FontSize="12" VerticalAlignment="Center"/>
-                                            <local:HelpTip Text="{DynamicResource Str_TipRtcWake}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <DockPanel x:Name="PnlHybridSleep" Margin="0,0,0,8" Visibility="Collapsed">
-                                        <CheckBox x:Name="ChkHybridSleep" ToolTipService.ShowOnDisabled="True" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="SleepFlag_Click"/>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{DynamicResource Str_HybridSleep}" FontSize="12" VerticalAlignment="Center"/>
-                                            <local:HelpTip Text="{DynamicResource Str_TipHybridSleep}"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <DockPanel>
-                                        <CheckBox x:Name="ChkSleepCheckLogon" Style="{StaticResource Switch}" DockPanel.Dock="Right" VerticalAlignment="Center" Click="ChkSleepCheckLogon_Click"/>
-                                        <StackPanel Margin="0,0,8,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{DynamicResource Str_SleepCheckLogon}" FontSize="12" VerticalAlignment="Center"/>
-                                                <local:HelpTip Text="{DynamicResource Str_TipSleepCheckLogon}"/>
-                                            </StackPanel>
-                                            <TextBlock Text="{DynamicResource Str_AutostartHint}" Foreground="{DynamicResource Sub}" FontSize="11" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <Border CornerRadius="14" Background="{DynamicResource Card}" Padding="14,12" Margin="0,0,0,12">
-                                    <StackPanel Margin="2,0,0,0">
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                            <TextBlock x:Name="AdaptiveTitle" Text="{DynamicResource Str_AdaptiveTitle}" Foreground="{DynamicResource Sub}" FontSize="11.5" VerticalAlignment="Center"/>
-                                            <local:HelpTip x:Name="AdaptiveHelp" Text="{DynamicResource Str_AdaptiveHelp}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="AdaptiveStatus" Text="{DynamicResource Str_AdaptiveUnavailable}" TextWrapping="Wrap" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource Sub}"/>
-                                        <StackPanel x:Name="AdaptiveNumbers" IsEnabled="False" Orientation="Horizontal" Margin="0,0,0,6">
-                                            <Button Content="−" Tag="percent:-1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
-                                            <TextBlock x:Name="AdaptivePercent" Text="—" MinWidth="34" TextAlignment="Center" VerticalAlignment="Center"/>
-                                            <Button Content="+" Tag="percent:1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
-                                            <TextBlock x:Name="AdaptivePercentLabel" Text="{DynamicResource Str_AdaptivePercentLabel}" VerticalAlignment="Center" Margin="6,0,8,0"/>
-                                            <Button Content="−" Tag="hours:-1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
-                                            <TextBlock x:Name="AdaptiveHours" Text="—" MinWidth="34" TextAlignment="Center" VerticalAlignment="Center"/>
-                                            <Button Content="+" Tag="hours:1" Style="{StaticResource Flat}" Click="AdaptiveStep_Click"/>
-                                            <TextBlock x:Name="AdaptiveHoursLabel" Text="{DynamicResource Str_AdaptiveHoursLabel}" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="AdaptiveApply" Content="{DynamicResource Str_AdaptiveApply}" IsEnabled="False" Style="{StaticResource Flat}" Click="AdaptiveApply_Click"/>
-                                            <Button x:Name="AdaptiveRestore" Content="{DynamicResource Str_AdaptiveRestore}" IsEnabled="False" Style="{StaticResource Flat}" Click="AdaptiveRestore_Click" Margin="6,0,0,0"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                            </Border>
-
-                        </StackPanel>
-                        </DockPanel>
-                    </Grid>
+                        </Border>
+                        <Button x:Name="BtnRestoreWindowsPower" Content="{DynamicResource Str_RestoreWindowsPower}"
+                                Style="{StaticResource Flat}" HorizontalAlignment="Left" Click="RestoreWindowsPower_Click"/>
+                    </StackPanel>
                 </ScrollViewer>
                 </Grid>
 

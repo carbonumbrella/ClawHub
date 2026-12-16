@@ -203,6 +203,38 @@ namespace ClawHub
             return status == 0;
         }
 
+        internal sealed class GamepadActivity
+        {
+            private readonly XINPUT_STATE?[] _previous = new XINPUT_STATE?[4];
+
+            internal bool Read()
+            {
+                bool active = false;
+                for (uint index = 0; index < _previous.Length; index++)
+                {
+                    if (XInputGetState(index, out var state) != 0)
+                    {
+                        _previous[index] = null;
+                        continue;
+                    }
+                    var previous = _previous[index];
+                    _previous[index] = state;
+                    var pad = state.Gamepad;
+                    bool controlsInUse = pad.wButtons != 0 || pad.bLeftTrigger > 30 || pad.bRightTrigger > 30 ||
+                        Math.Abs((int)pad.sThumbLX) > 7849 || Math.Abs((int)pad.sThumbLY) > 7849 ||
+                        Math.Abs((int)pad.sThumbRX) > 8689 || Math.Abs((int)pad.sThumbRY) > 8689;
+                    // An unchanged neutral sample with a new packet can be a press and
+                    // release between polls. Ignore sub-dead-zone analog drift.
+                    bool shortPress = previous is { } last && last.dwPacketNumber != state.dwPacketNumber &&
+                        pad.sThumbLX == last.Gamepad.sThumbLX && pad.sThumbLY == last.Gamepad.sThumbLY &&
+                        pad.sThumbRX == last.Gamepad.sThumbRX && pad.sThumbRY == last.Gamepad.sThumbRY &&
+                        pad.bLeftTrigger == last.Gamepad.bLeftTrigger && pad.bRightTrigger == last.Gamepad.bRightTrigger;
+                    active |= controlsInUse || shortPress;
+                }
+                return active;
+            }
+        }
+
         private void StopMotors()
         {
             if (_motorController is uint index) SetMotors(index, 0, 0);

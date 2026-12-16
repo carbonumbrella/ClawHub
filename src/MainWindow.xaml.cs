@@ -21,15 +21,8 @@ namespace ClawHub
     {
         private readonly bool _renderOnly;
         private readonly DispatcherTimer _ambTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
-        private readonly DispatcherTimer _sleepTelemetryTimer = new() { Interval = TimeSpan.FromSeconds(10) };
-        private bool _readingSleepTelemetry;
         private readonly SolidColorBrush[] _ledBrushes = new SolidColorBrush[9];
         private bool _loading = true;
-        private AppConfig _sleepCfg = new();
-        private SleepSettings _sleepLive = SleepEngine.Preset(SleepProfile.Portable);
-        private List<WakeSourceItem> _wakeItems = new();
-        private SystemSnapshot _powerStatus = new();
-        private SleepTelemetry _lastSleep = new();
         private ClawTweaksState _clawTweaks;
         private uint _vrrLowerRefreshHz;
 
@@ -56,16 +49,8 @@ namespace ClawHub
             if (!_renderOnly)
             {
                 InitializeGamepadNavigation();
-                Activated += async (_, _) =>
-                {
-                    if (IsLoaded && !IsBusy && !_loading && SleepPanel.IsVisible)
-                        await RefreshAdaptiveAsync(SleepEngine.IsHibernateEnabled());
-                };
                 if (HidLeds.IsCurrentModelTested()) TxtAmbCompatibility.Visibility = Visibility.Collapsed;
                 _ambTimer.Tick += (_, _) => UpdateAmbilightPreview();
-                _sleepTelemetryTimer.Tick += (_, _) => RefreshSleepTelemetryIfVisible();
-                SleepPanel.IsVisibleChanged += (_, _) => UpdateSleepTelemetryTimer();
-                StateChanged += (_, _) => UpdateSleepTelemetryTimer();
                 IsVisibleChanged += (_, _) =>
                 {
                     if (IsVisible) { UpdateAmbilightPreview(); _ambTimer.Start(); }
@@ -85,24 +70,6 @@ namespace ClawHub
             {
                 await AppRef.LogonChecks;
                 await RefreshStatusAsync();
-            });
-            await ShowSleepWelcomeAsync();
-        }
-
-        private async Task ShowSleepWelcomeAsync()
-        {
-            if (Cfg.SleepWelcomeSeen || AppRef.ExitRequested) return;
-
-            await ShowDialogAsync(Lang.S("SleepWelcomeTitle"), Lang.S("SleepWelcomeMessage"),
-                success: false, confirmation: false, acceptKey: "DialogGotIt", information: true,
-                messageMaxHeight: 320);
-            if (AppRef.ExitRequested) return;
-
-            await RunBusyAsync(() =>
-            {
-                Cfg.SleepWelcomeSeen = true;
-                Cfg.Save();
-                return Task.CompletedTask;
             });
         }
 
@@ -177,7 +144,6 @@ namespace ClawHub
             {
                 var c = Cfg;
                 ChkVrrCheckLogon.IsChecked = c.VrrCheckOnLogon;
-                ChkSleepCheckLogon.IsChecked = c.SleepCheckOnLogon;
                 ChkAutoRotate.IsChecked = c.AutoRotateEnabled;
                 ChkHaptics.IsChecked = c.HapticsEnabled;
                 PnlHapticStrength.IsEnabled = c.HapticsEnabled;
@@ -215,7 +181,11 @@ namespace ClawHub
             finally { _loading = false; }
         }
 
-        public void ReloadFromExternalConfig() => LoadFromConfig();
+        public void ReloadFromExternalConfig()
+        {
+            LoadFromConfig();
+            if (_hibernateTimers != null) UpdateHibernateTimerControls();
+        }
 
         public void RefreshAllTexts()
         {
@@ -226,7 +196,6 @@ namespace ClawHub
                 _ => Lang.S("LangBtnAuto")
             };
             UpdateAmbilightColorButtons();
-            UpdateSleepHelp();
             if (!_renderOnly && IsLoaded && !IsBusy)
                 _ = RunBusyAsync(RefreshStatusAsync);
         }
@@ -351,13 +320,13 @@ namespace ClawHub
                         VrrMode.Full => Lang.S("VrrFull"),
                         VrrMode.Stock => Lang.S("VrrStock"),
                         VrrMode.Off => hz > 0 ? $"{Lang.S("VrrOff")} ({hz})" : Lang.S("VrrOff"),
-                        _ => "?"
+                        _ => string.IsNullOrEmpty(snap.ProfileName) ? "?" : snap.ProfileName
                     };
                     TxtVrrStatus.Text = Lang.IsRu ? $"Режим: {modeStr} | LFC: {lfcStr}" : $"Mode: {modeStr} | LFC: {lfcStr}";
                     if (snap.DetectedMode != VrrMode.Off && range.Length > 0)
                         TxtVrrStatus.Text += Lang.IsRu ? $" | Диапазон: {range} Гц" : $" | Range: {range} Hz";
                 }
-                var shownMode = snap.DetectedMode ?? Cfg.ExpectedVrrMode;
+                var shownMode = snap.ControlLibOk ? snap.DetectedMode : Cfg.ExpectedVrrMode;
                 uint shownHz = snap.ControlLibOk ? hz : Cfg.GetExpectedRefreshRate(maxHz, lowerHz, has60);
                 Vrr48.IsChecked = shownMode == VrrMode.Full;
                 Vrr60.IsChecked = shownMode == VrrMode.Stock;
@@ -365,10 +334,11 @@ namespace ClawHub
                 VrrOffLower.IsChecked = shownMode == VrrMode.Off && lowerHz > 0 && shownHz == lowerHz;
                 ChkLfc.IsChecked = snap.D3dOk ? snap.LfcEnabled : Cfg.VrrExpectedLfc;
 
-                Vrr48.IsEnabled = snap.ControlLibOk;
-                Vrr60.IsEnabled = snap.ControlLibOk;
+                Vrr48.IsEnabled = snap.ControlLibOk && snap.D3dOk;
+                Vrr60.IsEnabled = snap.ControlLibOk && snap.D3dOk;
                 VrrOff.IsEnabled = snap.ControlLibOk;
-                ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode != VrrMode.Off;
+                VrrOffLower.IsEnabled = snap.ControlLibOk;
+                ChkLfc.IsEnabled = snap.ControlLibOk && snap.D3dOk && shownMode is VrrMode.Full or VrrMode.Stock;
             }
             catch (Exception ex)
             {
@@ -376,8 +346,8 @@ namespace ClawHub
             }
             finally { _loading = false; }
 
-            var (resInst, canRemove, colInst, colRegistered, widget) = await Task.Run(() => (
-                DisplayEngine.IsCustomResolutionInstalled(), DisplayEngine.CanRemoveCustomResolutions(),
+            var ((resInst, canRemove), colInst, colRegistered, widget) = await Task.Run(() => (
+                DisplayEngine.GetCustomResolutionState(),
                 DisplayEngine.IsColorProfileInstalled(), DisplayEngine.IsColorProfileRegistered(),
                 ClawTweaksResolutionPatch.GetState()));
             TxtResStatus.Text = resInst
@@ -522,268 +492,60 @@ namespace ClawHub
         });
 
         // ---- TAB 0: Sleep & Power ----
-        private async Task<bool> RefreshSleepStatusAsync()
+        private async Task RefreshSleepStatusAsync()
         {
-            _loading = true;
-            try
+            var mode = await Task.Run(SleepEngine.ReadHibernateModeState);
+            TxtHibernateMode.SetResourceReference(TextBlock.TextProperty, mode switch
             {
-                var (cfg, snap, hibOn, hibMenu) = await Task.Run(() =>
-                {
-                    var cfg = SleepEngine.LoadConfig();
-                    return (cfg, SleepEngine.Query(cfg), SleepEngine.IsHibernateEnabled(), SleepEngine.GetHibernateMenuState());
-                });
-                _sleepCfg = cfg;
-                RenderSleepTelemetry(snap.LastSleep);
-                UpdateHibernateControls(hibOn, hibMenu);
-                await RefreshAdaptiveAsync(hibOn);
-                if (!snap.Ok) return false;
-                _sleepLive = snap.Live;
-                _powerStatus = snap;
-                _wakeItems = snap.WakeSources;
-
-                SyncTimerButtons();
-
-                BtnWakeDisable.IsEnabled = _wakeItems.Count > 0;
-                BtnWakeRestore.IsEnabled = _sleepCfg.DisabledWakeSources.Count > 0;
-                if (_wakeItems.Count == 0)
-                {
-                    TxtWakeSources.Text = _sleepCfg.DisabledWakeSources.Count > 0
-                        ? (Lang.IsRu
-                            ? $"Активных источников пробуждения не найдено (отключено через ClawHub: {_sleepCfg.DisabledWakeSources.Count})."
-                            : $"No active wake sources found (disabled by ClawHub: {_sleepCfg.DisabledWakeSources.Count}).")
-                        : (Lang.IsRu ? "Активных источников пробуждения не найдено." : "No active wake sources found.");
-                }
-                else
-                {
-                    TxtWakeSources.Text = string.Join(", ", _wakeItems.Select(w => w.DisplayName));
-                }
-                return true;
-            }
-            catch { return false; }
-            finally { _loading = false; }
+                HibernateModeState.Active => "Str_HibernateModeOn",
+                HibernateModeState.ConfiguredInWindows => "Str_HibernateModeConfiguredInWindows",
+                HibernateModeState.OtherScheme => "Str_HibernateModeOther",
+                HibernateModeState.Changed => "Str_HibernateModeChanged",
+                HibernateModeState.Unavailable => "Str_HibernateModeStatusUnavailable",
+                _ => "Str_HibernateModeOff"
+            });
+            BtnApplyHibernateMode.Visibility = mode == HibernateModeState.Off ? Visibility.Visible : Visibility.Collapsed;
+            BtnRestoreHibernateMode.Visibility = SleepEngine.HasHibernateModeBackup ? Visibility.Visible : Visibility.Collapsed;
+            await RefreshHibernateTimersAsync();
         }
 
-        private void UpdateHibernateControls(bool enabled, HibernateMenuState menu)
+        private async void HibernateMode_Click(object sender, RoutedEventArgs e)
         {
-            PnlEnableHibernate.Visibility = enabled && menu == HibernateMenuState.Shown
-                ? Visibility.Collapsed : Visibility.Visible;
-            TxtHibernateSetup.Text = Lang.S(!enabled ? "HibDisabledHint" :
-                menu == HibernateMenuState.Blocked ? "HibernateMenuBlocked" : "HibernateMenuHint");
-            BtnEnableHibernate.Content = Lang.S(enabled ? "ShowHibernateMenu" : "EnableHib");
-            BtnEnableHibernate.Visibility = enabled && menu == HibernateMenuState.Blocked
-                ? Visibility.Collapsed : Visibility.Visible;
-            HibTimers.IsEnabled = enabled;
-            BtnActHib.IsEnabled = enabled;
-        }
-
-        private void UpdateSleepTelemetryTimer()
-        {
-            if (!SleepPanel.IsVisible || WindowState == WindowState.Minimized)
-            {
-                _sleepTelemetryTimer.Stop();
-                return;
-            }
-
-            _sleepTelemetryTimer.Start();
-            RefreshSleepTelemetryIfVisible();
-        }
-
-        internal void RefreshSleepTelemetryIfVisible()
-        {
-            if (_sleepTelemetryTimer.IsEnabled && !IsBusy && !AppRef.ExitRequested)
-                _ = RefreshSleepTelemetryAsync();
-        }
-
-        private async Task RefreshSleepTelemetryAsync()
-        {
-            if (_readingSleepTelemetry) return;
-            _readingSleepTelemetry = true;
-            try
-            {
-                var telemetry = await Task.Run(SleepEngine.QueryLastSleepTelemetry);
-                if (_sleepTelemetryTimer.IsEnabled && !IsBusy && !AppRef.ExitRequested)
-                    RenderSleepTelemetry(telemetry);
-            }
-            finally { _readingSleepTelemetry = false; }
-        }
-
-        private void RenderSleepTelemetry(SleepTelemetry telemetry)
-        {
-            _lastSleep = telemetry;
-            BtnSleepStudy.IsEnabled = telemetry.Available;
-            UpdateSleepHelp();
-            if (telemetry.Available)
-            {
-                double elapsed = telemetry.UninterruptedSec;
-                string duration = FormatDuration(Math.Max(1, (int)Math.Round(elapsed)));
-                string hardware = Lang.S("PowerUnavailable");
-                if (double.IsFinite(telemetry.HwDripsSec))
-                {
-                    int hardwareSeconds = (int)Math.Round(telemetry.HwDripsSec);
-                    string hardwareDuration = hardwareSeconds == 0 ? (Lang.IsRu ? "0 с" : "0s")
-                        : FormatDuration(hardwareSeconds);
-                    hardware = $"{hardwareDuration} ({telemetry.HwDripsSec * 100.0 / elapsed:F1}%)";
-                }
-                TxtLastSleep.Text = Lang.IsRu
-                    ? $"Последний сон: {duration} | аппаратный сон {hardware}"
-                    : $"Last sleep: {duration} | hardware sleep {hardware}";
-                if (telemetry.SessionCount > 1)
-                    TxtLastSleep.Text += Lang.IsRu ? $" | сессий Windows: {telemetry.SessionCount}"
-                        : $" | Windows sessions: {telemetry.SessionCount}";
-                if (telemetry.HibernateAt is DateTime hibernateAt)
-                {
-                    string key = telemetry.HibernateReason switch
-                    {
-                        13 => "HibBudget", 6 => "HibTimerReason", 2 => "HibBattery", 4 => "HibApi",
-                        0 => "HibButton", _ => "HibUnknown"
-                    };
-                    TxtLastSleep.Text += "\n" + Lang.F("HibTransition", hibernateAt, Lang.S(key));
-                    if (telemetry.ResumedAt is DateTime resumed)
-                        TxtLastSleep.Text += "\n" + Lang.F("HibDuration", FormatDuration(Math.Max(1,
-                            (int)(resumed.ToUniversalTime() - hibernateAt.ToUniversalTime()).TotalSeconds)));
-                    if (telemetry.StartCharge is double start && telemetry.EndCharge is double end)
-                        TxtLastSleep.Text += "\n" + Lang.F("HibCharge", start, end);
-                }
-            }
-            else TxtLastSleep.Text = Lang.S("NoSleepLog");
-
-            var wakes = telemetry.UnwantedWakes24h;
-            TxtLastSleepAlert.Visibility = wakes.Count > 0 || !telemetry.WakeHistoryReadable
-                ? Visibility.Visible : Visibility.Collapsed;
-            if (!telemetry.WakeHistoryReadable && wakes.Count == 0)
-                TxtLastSleepAlert.Text = Lang.S("WakeHistoryUnavailable");
-            else
-            {
-                var lines = wakes.Take(3).Select(w => $"{w.Timestamp:HH:mm} {w.Source} ({w.Kind})");
-                TxtLastSleepAlert.Text = Lang.S("WakeHistory24h") + " " + string.Join("; ", lines);
-                if (!telemetry.WakeHistoryReadable)
-                    TxtLastSleepAlert.Text += " " + Lang.S("WakeHistoryUnavailable");
-            }
-        }
-
-        private void UpdateSleepHelp()
-        {
-            SleepStatisticsHelp.Text = Lang.S("TipLastSleep");
-            if (_lastSleep.Available)
-                SleepStatisticsHelp.Text += "\n\n" + Lang.F("SleepDripsCount", _lastSleep.DripsTransitions);
-        }
-
-        private async void BtnSleepStudy_Click(object sender, RoutedEventArgs e)
-        {
-            if (_renderOnly || IsBusy || !_lastSleep.Available) return;
-            SleepTelemetry telemetry = _lastSleep;
-            var period = SleepStudyPeriod.FromTelemetry(telemetry);
+            if (IsBusy || _loading || _renderOnly) return;
+            bool restore = ReferenceEquals(sender, BtnRestoreHibernateMode);
+            string action = restore ? "HibernateModeRestore" : "HibernateModeAccept";
+            string message = restore ? Lang.S("HibernateModeRestoreConfirm")
+                : Lang.F("HibernateModeConfirm", HibernateDiskSpace());
+            if (!await ShowDialogAsync(Lang.S("HibernateModeTitle"), message, success: false,
+                    confirmation: true, acceptKey: action, information: true, messageMaxHeight: 360)) return;
             await RunBusyAsync(async () =>
             {
-                var result = await Task.Run(() => SleepStudy.Analyze(period));
-                string message = result.Status switch
-                {
-                    SleepStudyStatus.Complete => FormatSleepStudy(result.Summary!, telemetry),
-                    SleepStudyStatus.NoDetails => FormatSleepStudy(new(period, [], null, null, false), telemetry),
-                    SleepStudyStatus.Cancelled => Lang.S("SleepStudyCancelled"),
-                    SleepStudyStatus.TimedOut => Lang.S("SleepStudyTimedOut"),
-                    _ => Lang.S("SleepStudyFailed")
-                };
-                await ShowDialogAsync(Lang.S("SleepStudyTitle"), message, false, confirmation: false,
-                    information: result.Status is SleepStudyStatus.Complete or SleepStudyStatus.NoDetails or SleepStudyStatus.Cancelled);
+                var (ok, error) = await Task.Run(() => SleepEngine.ChangeHibernateModeElevated(restore));
+                await RefreshSleepStatusAsync();
+                if (!ok) await ShowResultAsync((false, error ?? Lang.S("HibernateModeFailed")));
             });
         }
 
-        private static string FormatSleepStudy(SleepStudySummary summary, SleepTelemetry telemetry)
+        private async void RestoreWindowsPower_Click(object sender, RoutedEventArgs e)
         {
-            var culture = Lang.Culture;
-            var start = summary.Period.Start.ToLocalTime();
-            var end = summary.Period.End.ToLocalTime();
-            var lines = new List<string>
+            if (IsBusy || _loading || _renderOnly) return;
+            if (!await ShowDialogAsync(Lang.S("RestoreWindowsPower"), Lang.S("RestoreWindowsPowerConfirm"),
+                    success: false, confirmation: true, acceptKey: "RestoreWindowsPowerAccept", information: true))
+                return;
+            await RunBusyAsync(async () =>
             {
-                Lang.F("SleepStudyPeriod", start.ToString("g", culture),
-                    end.Date == start.Date ? end.ToString("t", culture) : end.ToString("g", culture))
-            };
-            if (double.IsFinite(telemetry.HwDripsSec))
-            {
-                long outsideTicks = TimeSpan.FromSeconds(Math.Max(0, telemetry.UninterruptedSec - telemetry.HwDripsSec)).Ticks;
-                lines.Add(Lang.F("SleepStudyOutside", FormatSleepActivityDuration(outsideTicks, culture)));
-            }
-            if (summary.DrainMwh is int mwh && summary.DrainPercent is double percent)
-                lines.Add(Lang.F("SleepStudyBattery", percent.ToString("0.##", culture), mwh.ToString(culture)));
-            lines.Add("");
-            if (summary.Activity.Length == 0)
-                lines.Add(Lang.S("SleepStudyNoDetails"));
-            else
-            {
-                lines.Add(Lang.S("SleepStudyActive"));
-                foreach (var item in summary.Activity)
+                var (ok, error) = await Task.Run(SleepEngine.RestoreWindowsPowerElevated);
+                if (ok)
                 {
-                    lines.Add(Lang.F("SleepStudyItem", SleepStudyName(item.Name), FormatSleepActivityDuration(item.Ticks, culture)));
-                    if (item.DetailName != null && item.DetailTicks > 0)
-                        lines.Add(Lang.F("SleepStudyDetail", SleepStudyName(item.DetailName),
-                            FormatSleepActivityDuration(item.DetailTicks, culture)));
+                    // ClawHub's own timer can no longer apply after the stock sleep settings are restored.
+                    int ac = Cfg.IdleHibernateAcSeconds, battery = Cfg.IdleHibernateBatterySeconds;
+                    Cfg.IdleHibernateAcSeconds = Cfg.IdleHibernateBatterySeconds = 0;
+                    AppRef.UpdateIdleHibernation();
+                    if (ac != 0 || battery != 0) Cfg.Save();
                 }
-            }
-            if (summary.Partial) lines.Add("\n" + Lang.S("SleepStudyPartial"));
-            return string.Join("\n", lines);
-        }
-
-        private static string FormatSleepActivityDuration(long ticks, CultureInfo culture)
-        {
-            double seconds = TimeSpan.FromTicks(ticks).TotalSeconds;
-            if (seconds >= 60) return FormatDuration((int)Math.Round(seconds));
-            if (seconds is > 0 and < 0.05) return Lang.S("LessThanTenthSecond");
-            return seconds.ToString("0.#", culture) + (Lang.IsRu ? " с" : "s");
-        }
-
-        private static string SleepStudyName(string name)
-        {
-            if (name.Contains("NVM Express", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudyNvme");
-            if (name.Contains("PCI Express Root", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudyPcie");
-            if (name == "Low Power Phase") return Lang.S("SleepStudyPowerPhase");
-            if (name.Contains("Integrated Sensor Solution", StringComparison.OrdinalIgnoreCase)) return Lang.S("SleepStudySensors");
-            int acpiPath = name.IndexOf(@" (\_", StringComparison.Ordinal);
-            return acpiPath >= 0 ? name[..acpiPath] : name;
-        }
-
-        private void SyncTimerButtons()
-        {
-            bool dc = PwrSrcDc.IsChecked == true;
-            int slp = dc ? _sleepLive.DcSleepSec : _sleepLive.AcSleepSec;
-            int hib = dc ? _sleepLive.DcHibSec : _sleepLive.AcHibSec;
-
-            int button = dc ? _sleepLive.BatteryButtonAction ?? _sleepLive.ButtonAction : _sleepLive.ButtonAction;
-            int? networkPolicy = dc ? _powerStatus.DcConnectivityPolicy : _powerStatus.AcConnectivityPolicy;
-            int network = networkPolicy ?? (dc ? _sleepLive.BatteryConnectivity ?? _sleepLive.Connectivity : _sleepLive.Connectivity);
-            int wakes = dc ? _sleepLive.BatteryRtcWake ?? _sleepLive.RtcWake : _sleepLive.RtcWake;
-            int hybrid = dc ? _sleepLive.BatteryHybridSleep ?? _sleepLive.HybridSleep : _sleepLive.HybridSleep;
-            BtnActSleep.IsChecked = button == 1;
-            BtnActHib.IsChecked = button == 2;
-            ChkStandbyNet.IsEnabled = _powerStatus.SupportsStandbyNetwork && networkPolicy == null;
-            ChkStandbyNet.IsChecked = _powerStatus.SupportsStandbyNetwork ? network switch { 0 => false, 1 => true, _ => null } : false;
-            ChkStandbyNet.ToolTip = !_powerStatus.SupportsStandbyNetwork ? Lang.S("PowerUnavailable")
-                : networkPolicy != null ? Lang.S("WindowsPolicy") : network == 2 ? Lang.S("WindowsManaged") : null;
-            ChkRtcWake.IsChecked = wakes switch { 0 => false, 1 => true, _ => null };
-            ChkRtcWake.ToolTip = wakes == 2 ? Lang.S("ImportantTimers") : null;
-            PnlHybridSleep.Visibility = _powerStatus.SupportsHybridSleep ? Visibility.Visible : Visibility.Collapsed;
-            ChkHybridSleep.IsEnabled = _powerStatus.SupportsHybridSleep && BtnActHib.IsEnabled;
-            ChkHybridSleep.IsChecked = ChkHybridSleep.IsEnabled && hybrid != 0;
-            ChkHybridSleep.ToolTip = ChkHybridSleep.IsEnabled ? null : Lang.S("PowerUnavailable");
-
-            RadioButton? slpBtn = slp switch { 0 => SlpOff, 300 => Slp5, 600 => Slp10, 1800 => Slp30, _ => null };
-            foreach (var b in new[] { SlpOff, Slp5, Slp10, Slp30 }) b.IsChecked = b == slpBtn;
-
-            RadioButton? hibBtn = hib switch { 0 => HibOff, 600 => Hib10, 1800 => Hib30, 3600 => Hib1h, 7200 => Hib2h, 10800 => Hib3h, _ => null };
-            foreach (var b in new[] { HibOff, Hib10, Hib30, Hib1h, Hib2h, Hib3h }) b.IsChecked = b == hibBtn;
-
-            if (slpBtn == null || hibBtn == null)
-            {
-                var parts = new List<string>();
-                if (slpBtn == null) parts.Add((Lang.IsRu ? "сон: " : "sleep: ") + FormatDuration(slp));
-                if (hibBtn == null) parts.Add((Lang.IsRu ? "гибернация: " : "hibernate: ") + FormatDuration(hib));
-                TxtTimerCustom.Text = (Lang.IsRu ? "Фактический таймер Windows: " : "Current Windows timer: ") + string.Join(", ", parts);
-                TxtTimerCustom.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                TxtTimerCustom.Visibility = Visibility.Collapsed;
-            }
+                await RefreshSleepStatusAsync();
+                if (!ok) await ShowResultAsync((false, error ?? Lang.S("RestoreWindowsPowerFailed")));
+            });
         }
 
         private static string FormatDuration(int sec)
@@ -799,163 +561,6 @@ namespace ClawHub
             return string.Join(" ", parts);
         }
 
-        private void PwrSrc_Changed(object sender, RoutedEventArgs e)
-        {
-            if (!_loading && SlpOff != null) SyncTimerButtons();
-        }
-
-        private Task ApplySleepSettingsAsync(SleepSettings s) => RunBusyAsync(async () =>
-        {
-            var (ok, err) = await Task.Run(() => SleepEngine.Apply(s));
-            if (!ok) await ShowResultAsync((false, err ?? "Error"));
-            else
-            {
-                _sleepCfg.Settings = s.Clone();
-                SleepEngine.SaveConfig(_sleepCfg);
-            }
-            await RefreshSleepStatusAsync();
-        });
-
-        private SleepEngine.AdaptiveValues? _adaptive;
-        private int _percent, _hours;
-        private int _adaptiveRevision;
-
-        private async Task RefreshAdaptiveAsync(bool enabled)
-        {
-            int revision = ++_adaptiveRevision;
-            try
-            {
-                var (live, backup) = await Task.Run(() =>
-                {
-                    var values = SleepEngine.ReadAdaptive();
-                    return (values, SleepEngine.HasAdaptiveBackup(values.Scheme));
-                });
-                if (revision != _adaptiveRevision) return;
-                if (_adaptive != live || !enabled)
-                {
-                    _adaptive = live;
-                    _percent = live.Percent;
-                    _hours = live.Seconds / 3600;
-                    _customInterval = live.Seconds % 3600 != 0;
-                }
-                AdaptiveStatus.Visibility = Visibility.Collapsed;
-                AdaptiveNumbers.IsEnabled = enabled;
-                AdaptiveRestore.IsEnabled = enabled && backup;
-                UpdateAdaptiveControls();
-            }
-            catch
-            {
-                if (revision != _adaptiveRevision) return;
-                _adaptive = null;
-                AdaptivePercent.Text = AdaptiveHours.Text = "—";
-                AdaptiveStatus.Text = Lang.S("AdaptiveUnavailable");
-                AdaptiveStatus.Visibility = Visibility.Visible;
-                AdaptiveApply.IsEnabled = AdaptiveRestore.IsEnabled = AdaptiveNumbers.IsEnabled = false;
-            }
-        }
-
-        private bool _customInterval;
-        private void UpdateAdaptiveControls()
-        {
-            if (_adaptive == null) return;
-            AdaptiveStatus.Text = Lang.S("AdaptiveRange");
-            AdaptiveStatus.Visibility = _customInterval || _hours is < 1 or > 24 || _percent is < 1 or > 100
-                ? Visibility.Visible : Visibility.Collapsed;
-            AdaptivePercent.Text = _percent.ToString();
-            AdaptiveHours.Text = _customInterval
-                ? (_adaptive.Seconds / 3600.0).ToString("0.####", Lang.Culture) : _hours.ToString();
-            AdaptiveApply.IsEnabled = AdaptiveNumbers.IsEnabled && !_customInterval &&
-                _percent is >= 1 and <= 100 && _hours is >= 1 and <= 24 &&
-                (_percent != _adaptive.Percent || _hours * 3600 != _adaptive.Seconds);
-        }
-
-        private void AdaptiveStep_Click(object sender, RoutedEventArgs e)
-        {
-            if (_adaptive == null || sender is not Button { Tag: string tag }) return;
-            int step = tag.EndsWith(":-1") ? -1 : 1;
-            if (tag.StartsWith("percent:")) _percent = Math.Clamp(_percent + step, 1, 100);
-            else
-            {
-                _hours = Math.Clamp(_hours + (_customInterval && step < 0 ? 0 : step), 1, 24);
-                _customInterval = false;
-            }
-            UpdateAdaptiveControls();
-        }
-
-        private async void AdaptiveApply_Click(object sender, RoutedEventArgs e) => await SetAdaptiveAsync(false);
-        private async void AdaptiveRestore_Click(object sender, RoutedEventArgs e) => await SetAdaptiveAsync(true);
-
-        private Task SetAdaptiveAsync(bool restore) => RunBusyAsync(async () =>
-        {
-            if (_adaptive is not { } expected) return;
-            ++_adaptiveRevision;
-            int percent = _percent, hours = _hours;
-            var result = await Task.Run(() => SleepEngine.ChangeAdaptive(expected, percent, hours, restore));
-            if (result.Ok) _adaptive = null;
-            else await ShowResultAsync((false, result.Error ?? Lang.S("AdaptiveFailed")));
-            await RefreshSleepStatusAsync();
-        });
-
-        private async void SleepTimer_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || _loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
-            if (PwrSrcDc.IsChecked == true) _sleepLive.DcSleepSec = sec; else _sleepLive.AcSleepSec = sec;
-            await ApplySleepSettingsAsync(_sleepLive);
-        }
-
-        private async void HibTimer_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || _loading || sender is not RadioButton rb || !int.TryParse(rb.Tag?.ToString(), out int sec)) return;
-            if (PwrSrcDc.IsChecked == true) _sleepLive.DcHibSec = sec; else _sleepLive.AcHibSec = sec;
-            await ApplySleepSettingsAsync(_sleepLive);
-        }
-
-        private async void BtnPowerAction_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || _loading) return;
-            int action = BtnActHib.IsChecked == true ? 2 : 1;
-            if (PwrSrcDc.IsChecked == true) _sleepLive.BatteryButtonAction = action;
-            else _sleepLive.ButtonAction = action;
-            await ApplySleepSettingsAsync(_sleepLive);
-        }
-
-        private async void SleepFlag_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || _loading) return;
-            bool battery = PwrSrcDc.IsChecked == true;
-            if (sender == ChkStandbyNet)
-            {
-                int value = ChkStandbyNet.IsChecked == true ? 1 : 0;
-                if (battery) _sleepLive.BatteryConnectivity = value;
-                else _sleepLive.Connectivity = value;
-            }
-            else if (sender == ChkRtcWake)
-            {
-                int value = ChkRtcWake.IsChecked == true ? 1 : 0;
-                if (battery) _sleepLive.BatteryRtcWake = value;
-                else _sleepLive.RtcWake = value;
-            }
-            else if (sender == ChkHybridSleep)
-            {
-                int value = ChkHybridSleep.IsChecked == true ? 1 : 0;
-                if (battery) _sleepLive.BatteryHybridSleep = value;
-                else _sleepLive.HybridSleep = value;
-            }
-            else return;
-            await ApplySleepSettingsAsync(_sleepLive);
-        }
-
-        private async void ChkSleepCheckLogon_Click(object sender, RoutedEventArgs e)
-        {
-            if (_loading || _renderOnly || IsBusy) return;
-            await RunBusyAsync(async () =>
-            {
-                Cfg.SleepCheckOnLogon = ChkSleepCheckLogon.IsChecked == true;
-                if (Cfg.SleepCheckOnLogon) await EnsureAutostartEnabledAsync();
-                Cfg.Save();
-            });
-        }
-
         private static string HibernateDiskSpace()
         {
             try
@@ -966,95 +571,6 @@ namespace ClawHub
             }
             catch (IOException) { return Lang.S("HibernateDiskUnknown"); }
             catch (UnauthorizedAccessException) { return Lang.S("HibernateDiskUnknown"); }
-        }
-
-        private async void BtnEnableHibernate_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || _loading) return;
-            bool menuOnly = BtnActHib.IsEnabled;
-            string message = menuOnly
-                ? Lang.S("HibernateUseHint") + "\n\n" + Lang.S("HibernateMenuConfirm")
-                : Lang.F("HibernateEnableConfirm", HibernateDiskSpace(), Lang.S("HibernateUseHint"));
-            if (!await ShowDialogAsync(Lang.S(menuOnly ? "HibernateMenuTitle" : "HibernateEnableTitle"),
-                message, success: false, confirmation: true,
-                acceptKey: menuOnly ? "HibernateMenuAccept" : "EnableHib", information: true,
-                messageMaxHeight: 320)) return;
-
-            await RunBusyAsync(async () =>
-            {
-                var (ok, err) = await Task.Run(() => SleepEngine.SetUpHibernateElevated(menuOnly));
-                if (!ok) await ShowResultAsync((false, err ?? "Error"));
-                await RefreshSleepStatusAsync();
-            });
-        }
-
-        private async void BtnWakeDisable_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
-        {
-            if (_wakeItems.Count == 0) return;
-            var (ok, err, succeeded) = await Task.Run(() => SleepEngine.DisableWakeSourcesElevated(_wakeItems, _sleepCfg));
-            if (succeeded.Count > 0)
-            {
-                foreach (var w in _wakeItems)
-                {
-                    if (succeeded.Contains(w.Id) && !_sleepCfg.DisabledWakeSources.Any(d => d.Id == w.Id))
-                        _sleepCfg.DisabledWakeSources.Add(new WakeSourceItem { Kind = w.Kind, Id = w.Id, DisplayName = w.DisplayName });
-                }
-                SleepEngine.SaveConfig(_sleepCfg);
-            }
-            if (!ok)
-                await ShowResultAsync((false, err ?? "Error"));
-            await RefreshSleepStatusAsync();
-        });
-
-        private async void BtnWakeRestore_Click(object sender, RoutedEventArgs e) => await RunBusyAsync(async () =>
-        {
-            if (_sleepCfg.DisabledWakeSources.Count == 0) return;
-            var (ok, err, succeeded) = await Task.Run(() => SleepEngine.RestoreWakeSourcesElevated(_sleepCfg.DisabledWakeSources, _sleepCfg));
-            if (succeeded.Count > 0)
-            {
-                _sleepCfg.DisabledWakeSources.RemoveAll(d => succeeded.Contains(d.Id));
-                SleepEngine.SaveConfig(_sleepCfg);
-            }
-            if (!ok)
-                await ShowResultAsync((false, err ?? "Error"));
-            await RefreshSleepStatusAsync();
-        });
-
-        private async void BtnSleepRestore_Click(object sender, RoutedEventArgs e)
-        {
-            if (IsBusy || !await ShowDialogAsync(Lang.S("DialogResetTitle"), Lang.S("SleepResetConfirm"),
-                success: false, confirmation: true)) return;
-
-            await RunBusyAsync(async () =>
-            {
-                int? code = await Task.Run(() =>
-                {
-                    using var process = Process.Start(new ProcessStartInfo("powercfg.exe", "/restoredefaultschemes")
-                    {
-                        UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
-                    });
-                    if (process == null) return (int?)null;
-                    process.WaitForExit();
-                    return process.ExitCode;
-                });
-                if (code != 0)
-                {
-                    await ShowResultAsync((false, code is int error ? Lang.F("ExitCodeErr", error) : Lang.S("UacFail")));
-                    return;
-                }
-
-                _adaptive = null;
-                Cfg.SleepCheckOnLogon = false;
-                _loading = true;
-                ChkSleepCheckLogon.IsChecked = false;
-                _loading = false;
-                Cfg.Save();
-                if (await RefreshSleepStatusAsync())
-                {
-                    _sleepCfg.Settings = _sleepLive.Clone();
-                    SleepEngine.SaveConfig(_sleepCfg);
-                }
-            });
         }
 
         // ---- TAB 2: Ambilight ----

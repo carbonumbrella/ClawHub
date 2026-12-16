@@ -40,8 +40,8 @@ namespace ClawHub
         };
 
         // Sleep
-        public bool SleepCheckOnLogon { get; set; } = true;
-        public bool SleepWelcomeSeen { get; set; }
+        public int IdleHibernateBatterySeconds { get; set; }
+        public int IdleHibernateAcSeconds { get; set; }
 
         // Input (kbdhaptic)
         public bool HapticsEnabled { get; set; } = false;
@@ -216,6 +216,8 @@ namespace ClawHub
         {
             s.Language = Lang.Normalize(s.Language);
             s.HapticStrength = Math.Clamp(s.HapticStrength, 0, 2);
+            s.IdleHibernateBatterySeconds = IdleHibernation.ValidDelay(s.IdleHibernateBatterySeconds);
+            s.IdleHibernateAcSeconds = IdleHibernation.ValidDelay(s.IdleHibernateAcSeconds);
             s.Ambilight ??= new AmbilightSettings();
             s.Ambilight.Clamp();
             return s;

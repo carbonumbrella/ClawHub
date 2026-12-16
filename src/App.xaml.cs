@@ -44,6 +44,7 @@ namespace ClawHub
         private MainWindow? _win;
         private FileSystemWatcher? _cfgWatcher;
         private HwndSource? _powerHwnd;
+        private IdleHibernation? _idleHibernation;
         private IntPtr _powerNotify;
         private long _ignoreWatcherUntilTick;
         private bool _exiting, _showingWindow, _exitPending, _reloadPending;
@@ -58,6 +59,12 @@ namespace ClawHub
         {
             base.OnStartup(e);
 
+            if (e.Args is [var powerMode] && SleepEngine.IsHibernateModeCommand(powerMode))
+            {
+                Shutdown(SleepEngine.RunHibernateModeCommand(powerMode));
+                return;
+            }
+
             if (e.Args is ["--patch-clawtweaks-resolutions"] or ["--restore-clawtweaks-resolutions"])
             {
                 Shutdown(ClawTweaksResolutionPatch.RunElevated(e.Args[0] == "--restore-clawtweaks-resolutions"));
@@ -68,12 +75,6 @@ namespace ClawHub
             {
                 try { Shutdown(DisplayEngine.RegisterColorProfileElevated(e.Args[0] == "--install-color-profile")); }
                 catch (Exception ex) { Shutdown(ex is UnauthorizedAccessException ? 5 : 1); }
-                return;
-            }
-
-            if (e.Args is ["--enable-hibernate"] or ["--show-hibernate-menu"])
-            {
-                Shutdown(SleepEngine.RunHibernateSetup(menuOnly: e.Args[0] == "--show-hibernate-menu"));
                 return;
             }
 
@@ -141,7 +142,6 @@ namespace ClawHub
 
             HubSettings.Saved += () => Interlocked.Exchange(ref _ignoreWatcherUntilTick, Environment.TickCount64 + 800);
             Config = HubSettings.LoadForStartup();
-            SleepStudy.CleanupAbandonedReports();
             ApplyTheme(Config.ThemeMode);
             Lang.Apply(Resources, Config.Language);
 
@@ -153,6 +153,7 @@ namespace ClawHub
 
             SetupTray();
             SetupPowerListener();
+            UpdateIdleHibernation();
             StartConfigWatcher();
 
             if (!startInTray)
@@ -198,17 +199,6 @@ namespace ClawHub
                 }
                 catch { }
 
-                try
-                {
-                    if (Config.SleepCheckOnLogon)
-                    {
-                        var sleepCfg = SleepEngine.LoadConfig();
-                        var snap = SleepEngine.Query(sleepCfg);
-                        if (snap.Ok && !snap.Live.Matches(sleepCfg.Settings))
-                            SleepEngine.Apply(sleepCfg.Settings);
-                    }
-                }
-                catch { }
             });
 
         private void SetupTray()
@@ -299,14 +289,15 @@ namespace ClawHub
             {
                 int powerEvent = wParam.ToInt32();
                 if (powerEvent == PBT_APMRESUMEAUTOMATIC)
-                    _win?.RefreshSleepTelemetryIfVisible();
+                {
+                    _idleHibernation?.ResetActivity();
+                }
                 else if (powerEvent == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
                 {
                     var ps = Marshal.PtrToStructure<POWERBROADCAST_SETTING>(lParam);
                     if (ps.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && ps.DataLength >= 1)
                     {
                         if (Ambilight != null) Ambilight.DisplayOff = ps.Data == 0;
-                        if (ps.Data == 1) _win?.RefreshSleepTelemetryIfVisible();
                     }
                 }
             }
@@ -347,6 +338,7 @@ namespace ClawHub
             try
             {
                 Config = HubSettings.Load();
+                UpdateIdleHibernation();
                 if (Ambilight != null) Ambilight.Settings = Config.Ambilight.Clone();
                 if (Input != null) Input.UpdateSettings(Config);
                 ApplyTheme(Config.ThemeMode);
@@ -366,6 +358,12 @@ namespace ClawHub
             }
         }
 
+        internal void UpdateIdleHibernation()
+        {
+            _idleHibernation ??= new IdleHibernation(() => ExitRequested || _win?.IsBusy == true);
+            _idleHibernation.SetDelays(Config.IdleHibernateAcSeconds, Config.IdleHibernateBatterySeconds);
+        }
+
         public void ExitApp()
         {
             if (_exiting) return;
@@ -374,6 +372,7 @@ namespace ClawHub
             if (_win?.IsBusy == true) return;
 
             _exiting = true;
+            _idleHibernation?.Dispose();
             try { _showWait?.Unregister(null); } catch { }
             try { _quitWait?.Unregister(null); } catch { }
             try { _cfgWatcher?.Dispose(); } catch { }

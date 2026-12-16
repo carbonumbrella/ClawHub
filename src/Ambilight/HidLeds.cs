@@ -176,6 +176,10 @@ namespace ClawHub
             return blocks;
         }
 
-        public void Dispose() => _h?.Dispose();
+        public void Dispose()
+        {
+            _h?.Dispose();
+            _h = null;
+        }
     }
 }

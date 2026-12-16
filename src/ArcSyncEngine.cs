@@ -51,6 +51,8 @@ namespace ClawHub
 
     static class ArcSyncEngine
     {
+        private const int CustomProfile = 7;
+
         public static readonly string DataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ArcSyncSwitch");
         public static readonly string ConfigPath = Path.Combine(DataDir, "config.json");
@@ -133,7 +135,7 @@ namespace ClawHub
             {
                 var before = Query();
                 uint previousHz = DisplayEngine.GetCurrentRefreshHz();
-                if (!before.ControlLibOk || before.DetectedMode == null ||
+                if (!before.ControlLibOk || before.ProfileId is < 1 or > CustomProfile ||
                     (mode != VrrMode.Off && !before.D3dOk) || previousHz == 0 || targetHz == 0)
                     return (false, string.IsNullOrWhiteSpace(before.Error)
                         ? "Cannot read the current VRR, LFC or refresh-rate settings." : before.Error);
@@ -174,11 +176,14 @@ namespace ClawHub
                         if (!DisplayEngine.SetRefreshHz(previousHz))
                             throw new InvalidOperationException($"Could not restore {previousHz} Hz.");
                     });
-                TryRestore(() => SetProfile(before.DetectedMode.Value));
+                TryRestore(() => RestoreProfile(before));
                 if (before.D3dOk && mode != VrrMode.Off)
                     TryRestore(() => SetLfc(before.LowFpsEnabled, before.HighFpsEnabled));
                 var restored = Query();
-                if (!restored.ControlLibOk || restored.DetectedMode != before.DetectedMode ||
+                if (!restored.ControlLibOk || restored.ProfileId != before.ProfileId ||
+                    (before.ProfileId == CustomProfile &&
+                        (restored.ActiveMinHz != before.ActiveMinHz || restored.ActiveMaxHz != before.ActiveMaxHz ||
+                         restored.IncUs != before.IncUs || restored.DecUs != before.DecUs)) ||
                     (before.D3dOk && mode != VrrMode.Off && (!restored.D3dOk ||
                         restored.LowFpsEnabled != before.LowFpsEnabled || restored.HighFpsEnabled != before.HighFpsEnabled)) ||
                     DisplayEngine.GetCurrentRefreshHz() != previousHz)
@@ -190,7 +195,27 @@ namespace ClawHub
 
         private static void SetProfile(VrrMode mode)
         {
-            int status = SetControlLibProfile((int)mode);
+            SetProfile(new ArcSyncProfileParams { Profile = (int)mode });
+        }
+
+        private static void RestoreProfile(DriverSnapshot before)
+        {
+            var profile = new ArcSyncProfileParams { Profile = before.ProfileId };
+            if (before.ProfileId == CustomProfile)
+            {
+                profile.MinRefreshRateInHz = before.ActiveMinHz;
+                profile.MaxRefreshRateInHz = before.ActiveMaxHz;
+                profile.MaxFrameTimeIncreaseInUs = before.IncUs;
+                profile.MaxFrameTimeDecreaseInUs = before.DecUs;
+            }
+            SetProfile(profile);
+        }
+
+        private static void SetProfile(ArcSyncProfileParams profile)
+        {
+            profile.Size = (uint)Marshal.SizeOf<ArcSyncProfileParams>();
+            int status = 0;
+            WithPrimaryArcSyncDisplay(disp => status = ctlSetIntelArcSyncProfile(disp, ref profile));
             if (status != 0) throw new InvalidOperationException($"ControlLib 0x{(uint)status:X8}");
         }
 
@@ -342,22 +367,6 @@ namespace ClawHub
                 snap.IncUs = p.MaxFrameTimeIncreaseInUs;
                 snap.DecUs = p.MaxFrameTimeDecreaseInUs;
             });
-        }
-
-        static int SetControlLibProfile(int profileId)
-        {
-            int sr = 0;
-            WithPrimaryArcSyncDisplay(disp =>
-            {
-                var p = new ArcSyncProfileParams
-                {
-                    Size = (uint)Marshal.SizeOf<ArcSyncProfileParams>(),
-                    Version = 0,
-                    Profile = profileId
-                };
-                sr = ctlSetIntelArcSyncProfile(disp, ref p);
-            });
-            return sr;
         }
 
         // ---- Direct Intel D3DKMT VRR/LFC escape ----
